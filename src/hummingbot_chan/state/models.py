@@ -65,3 +65,8 @@ class StrategyRuntimeState:
     trading_mode: Optional[str] = None
     exchange_ready: bool = False
     last_connector_error: Optional[str] = None
+    last_signal_id: Optional[str] = None
+    last_signal_timestamp: Optional[int] = None
+    last_signal_source: Optional[str] = None
+    last_signal_validation_error: Optional[str] = None
+    signal_stale: bool = False
