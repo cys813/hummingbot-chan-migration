@@ -1,6 +1,6 @@
 # Hummingbot Chan Migration
 
-Phase 3A: Paper/simulated perpetual connector lifecycle with staged order handling.
+Phase 4: Paper/live connector binding architecture with trading mode policies.
 
 ## Architecture
 
@@ -10,9 +10,10 @@ Phase 3A: Paper/simulated perpetual connector lifecycle with staged order handli
 - Execution layer: `src/hummingbot_chan/execution/` (Executor, ExecutionGuard)
 - Risk layer: `src/hummingbot_chan/risk/risk_manager.py`
 - State management: `src/hummingbot_chan/state/`
-- Connectors: `src/hummingbot_chan/connectors/` (PerpAdapter contract + MockPerpAdapter + SimulatedPerpAdapter)
+- Connectors: `src/hummingbot_chan/connectors/` (PerpAdapter contracts + implementations)
 - Sync services: `src/hummingbot_chan/sync/` (PositionSyncService, OrderSyncService)
-- Events: `src/hummingbot_chan/events/` (EventType, EventHandler)
+- Events: `src/hummingbot_chan/events/` (EventType, EventHandler, EventTranslator)
+- Strategy: `src/hummingbot_chan/strategy/` (mode, runtime_binding, controller)
 
 ## Phase History
 
@@ -20,13 +21,14 @@ Phase 3A: Paper/simulated perpetual connector lifecycle with staged order handli
 - **Phase 1.5**: Explicit action types, DecisionContext, ExecutionGuard, StrategyController
 - **Phase 2**: Exchange-aware architecture with connector adapters and sync services
 - **Phase 3A**: Paper/simulated perpetual lifecycle with staged order handling
+- **Phase 4**: Paper/live connector binding with trading mode policies
 
 ## Design Principles
 
 - Reverse-signal policy: opposite signal closes position only; does not auto-flip.
 - All state is explicit and testable.
 - TDD workflow: each component has unit tests.
-- Mock-driven local testing; no live connector binding yet.
+- Paper/sandbox-first; not production-live-ready.
 
 ## Running Tests
 
@@ -34,23 +36,22 @@ Phase 3A: Paper/simulated perpetual connector lifecycle with staged order handli
 pytest -q
 ```
 
-## Current Capabilities (Phase 3A)
+## Current Capabilities (Phase 4)
 
-- Simulated perpetual adapter with in-flight order tracking
-- Lifecycle-aware order states (PENDING_SUBMIT, OPEN, FILLED, CANCELED, REJECTED)
-- Event types for fill/cancel/reject flows
-- Awaiting-confirmation state fields
-- Controller gating on pending confirmation
-- Reverse-signal close confirmation integration test
+- Trading modes: SIMULATED, PAPER, LIVE
+- HummingbotPerpAdapter skeleton for real connector binding
+- EventTranslator for connector callback normalization
+- RuntimeBinding layer for mode/adapter/event wiring
+- Connector-aware runtime state fields
+- Paper-mode integration tests
 
 ## Current Limitations
 
 - Still uses stub signal provider; real Chan logic will be integrated later
-- Uses simulated adapter for testing; real perpetual connector integration in future phase
-- No live trading; purely local-testable architecture
+- Paper mode only; live trading requires further integration
 
 ## Next Steps
 
 - Replace stub with actual Chan signal adapter
-- Replace SimulatedPerpAdapter with real Hummingbot perpetual connector
-- Implement event-driven order lifecycle with real exchange callbacks
+- Implement full live connector binding
+- Add production-ready safety features

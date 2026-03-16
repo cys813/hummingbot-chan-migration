@@ -61,3 +61,7 @@ class StrategyRuntimeState:
     last_reject_reason: Optional[str] = None
     last_execution_status: Optional[str] = None
     awaiting_position_sync: bool = False
+    connector_name: Optional[str] = None
+    trading_mode: Optional[str] = None
+    exchange_ready: bool = False
+    last_connector_error: Optional[str] = None
