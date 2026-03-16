@@ -17,9 +17,10 @@ class OrderSyncService:
         in_flight = None
         in_flight_side = None
         in_flight_reduce_only = False
+        order_status = None
 
         for order in exchange_orders:
-            if order.status in ("SUBMITTED", "PENDING", "PARTIALLY_FILLED"):
+            if order.status in ("SUBMITTED", "PENDING", "PARTIALLY_FILLED", "OPEN"):
                 if order.reduce_only:
                     pending_close = order.order_id
                 else:
@@ -27,6 +28,17 @@ class OrderSyncService:
                 in_flight = order.order_id
                 in_flight_side = order.side
                 in_flight_reduce_only = order.reduce_only
+                order_status = order.status
+            elif order.status == "FILLED":
+                order_status = "FILLED"
+            elif order.status == "CANCELED":
+                order_status = "CANCELED"
+
+        awaiting_confirmation = in_flight is not None and order_status in (
+            "OPEN",
+            "SUBMITTED",
+            "PENDING",
+        )
 
         order_state = OrderState(
             pending_open_order_id=pending_open,
@@ -34,7 +46,8 @@ class OrderSyncService:
             in_flight_order_id=in_flight,
             in_flight_order_side=in_flight_side,
             in_flight_reduce_only=in_flight_reduce_only,
-            awaiting_exchange_confirmation=in_flight is not None,
+            awaiting_exchange_confirmation=awaiting_confirmation,
+            order_status=order_status,
             last_action_timestamp=int(time.time()),
         )
         self.store.save_order_state(order_state)

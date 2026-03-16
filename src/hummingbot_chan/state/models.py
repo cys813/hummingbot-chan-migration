@@ -44,6 +44,8 @@ class OrderState:
     in_flight_order_id: Optional[str] = None
     in_flight_order_side: Optional[str] = None
     in_flight_reduce_only: bool = False
+    order_status: Optional[str] = None
+    client_order_id: Optional[str] = None
 
 
 @dataclass
@@ -58,3 +60,4 @@ class StrategyRuntimeState:
     last_decision_reason: Optional[str] = None
     last_reject_reason: Optional[str] = None
     last_execution_status: Optional[str] = None
+    awaiting_position_sync: bool = False

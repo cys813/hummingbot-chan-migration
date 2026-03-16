@@ -50,6 +50,7 @@ class ChanPerpStrategy:
             position_size=config.position_size,
             leverage=config.leverage,
             adapter=adapter,
+            state_store=self.state_store,
         )
 
         self._current_result: Optional[EvaluationResult] = None
