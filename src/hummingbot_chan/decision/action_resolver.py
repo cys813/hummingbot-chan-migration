@@ -1,31 +1,38 @@
 from hummingbot_chan.signal_engine.base import Signal
+from hummingbot_chan.decision.action_types import ActionType
+from hummingbot_chan.decision.context import DecisionContext
+from hummingbot_chan.state.models import PositionSide
 
 
 class ActionResolver:
-    """
-    Resolves target action based on signal and current position state.
-    Enforces the phase-1 policy: reverse signals close position only, no auto-flip.
-    """
-
-    def resolve(self, signal: Signal, position_state) -> str:
+    def resolve(self, context: DecisionContext) -> ActionType:
+        signal = context.signal_state.signal if context.signal_state else None
+        position_state = context.position_state
         side = position_state.side
         size = position_state.size
 
         if signal in (Signal.LONG, Signal.SHORT):
-            if side == "FLAT" or size == 0:
-                return f"OPEN_{signal.value}"
-            elif side == "LONG" and signal == Signal.SHORT:
-                return "CLOSE_POSITION"
-            elif side == "SHORT" and signal == Signal.LONG:
-                return "CLOSE_POSITION"
+            if side == PositionSide.FLAT or size == 0:
+                return (
+                    ActionType.OPEN_LONG
+                    if signal == Signal.LONG
+                    else ActionType.OPEN_SHORT
+                )
+            elif side == PositionSide.LONG and signal == Signal.SHORT:
+                return ActionType.CLOSE_LONG
+            elif side == PositionSide.SHORT and signal == Signal.LONG:
+                return ActionType.CLOSE_SHORT
             else:
-                # Same direction signal while positioned -> no action
-                return "NO_ACTION"
+                return ActionType.NO_ACTION
         elif signal == Signal.FLAT:
-            if side != "FLAT" and size > 0:
-                return "CLOSE_POSITION"
+            if side != PositionSide.FLAT and size > 0:
+                return (
+                    ActionType.CLOSE_LONG
+                    if side == PositionSide.LONG
+                    else ActionType.CLOSE_SHORT
+                )
             else:
-                return "NO_ACTION"
-        elif signal == Signal.HOLD:
-            return "NO_ACTION"
-        return "NO_ACTION"
+                return ActionType.NO_ACTION
+        elif signal == Signal.HOLD or signal is None:
+            return ActionType.NO_ACTION
+        return ActionType.NO_ACTION

@@ -1,26 +1,21 @@
 from typing import Dict, Any, Optional
+from hummingbot_chan.decision.action_types import ActionType
 from .order_policy import OrderPolicy
 
 
 class Executor:
-    """
-    Converts normalized action into exchange-facing order instructions.
-    Maps OPEN_LONG/SHORT/CLOSE to Hummingbot order parameters.
-    """
-
     def __init__(self, policy: OrderPolicy):
         self.policy = policy
 
     def prepare_order(
         self,
-        action: str,
+        action: ActionType,
         size: float,
         price: Optional[float] = None,
-        is_close: bool = False,
     ) -> Dict[str, Any]:
         order_type = self.policy.order_type
-        side = self._map_action_to_side(action, is_close)
-        reduce_only = is_close or action == "CLOSE_POSITION"
+        side = self._map_action_to_side(action)
+        reduce_only = action.is_close()
 
         intent = {
             "symbol": self.policy.symbol,
@@ -34,14 +29,14 @@ class Executor:
             intent["price"] = price
         return intent
 
-    def _map_action_to_side(self, action: str, is_close: bool) -> str:
-        if action == "OPEN_LONG":
+    def _map_action_to_side(self, action: ActionType) -> str:
+        if action == ActionType.OPEN_LONG:
             return "BUY"
-        elif action == "OPEN_SHORT":
+        elif action == ActionType.OPEN_SHORT:
             return "SELL"
-        elif action == "CLOSE_POSITION":
-            # For close, side depends on current position; caller provides is_close flag
-            # In full integration, we'd query position side; here we rely on context
-            return "BUY" if is_close else "SELL"
+        elif action == ActionType.CLOSE_LONG:
+            return "SELL"
+        elif action == ActionType.CLOSE_SHORT:
+            return "BUY"
         else:
             raise ValueError(f"Unsupported action: {action}")

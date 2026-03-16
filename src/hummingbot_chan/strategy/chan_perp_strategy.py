@@ -1,72 +1,95 @@
+import time
 from typing import Optional
 from hummingbot_chan.strategy.config import StrategyConfig
 from hummingbot_chan.signal_engine.base import SignalPayload
 from hummingbot_chan.signal_engine.stub import StubSignalProvider
 from hummingbot_chan.state.store import StateStore
-from hummingbot_chan.state.models import PositionState, PositionSide
+from hummingbot_chan.state.models import (
+    PositionState,
+    PositionSide,
+    OrderState,
+    SignalState,
+)
 from hummingbot_chan.decision.action_resolver import ActionResolver
+from hummingbot_chan.decision.context import DecisionContext
+from hummingbot_chan.execution.guard import ExecutionGuard, GuardConfig
 from hummingbot_chan.execution.executor import Executor, OrderPolicy
 from hummingbot_chan.risk.risk_manager import RiskManager, RiskConfig
+from hummingbot_chan.strategy.controller import StrategyController
+from hummingbot_chan.strategy.result import EvaluationResult
 
 
 class ChanPerpStrategy:
-    """
-    Hummingbot-native strategy entrypoint.
-    Lifecycle: initialize -> on_tick -> on_signal -> decide -> execute.
-    Phase 1 uses StubSignalProvider.
-    """
-
     def __init__(self, config: StrategyConfig):
         self.config = config
         self.state_store = StateStore()
         self.signal_provider = StubSignalProvider(
             symbol=config.symbol, fixed_signal=None
         )
-        self.action_resolver = ActionResolver()
-        self.risk_manager = RiskManager(
-            config=RiskConfig(
+
+        action_resolver = ActionResolver()
+        execution_guard = ExecutionGuard(GuardConfig(min_action_interval_seconds=1))
+        risk_manager = RiskManager(
+            RiskConfig(
                 max_position_size=config.position_size,
                 leverage_limit=config.leverage,
-                min_action_interval_seconds=1,
             )
         )
-        self.executor = Executor(
-            policy=OrderPolicy(
-                symbol=config.symbol, connector_name=config.connector_name
-            )
+        executor = Executor(
+            OrderPolicy(symbol=config.symbol, connector_name=config.connector_name)
         )
-        self._current_action: Optional[str] = None
+
+        self.controller = StrategyController(
+            action_resolver=action_resolver,
+            execution_guard=execution_guard,
+            risk_manager=risk_manager,
+            executor=executor,
+            position_size=config.position_size,
+            leverage=config.leverage,
+        )
+
+        self._current_result: Optional[EvaluationResult] = None
 
     def on_tick(self):
-        """
-        Called by Hummingbot on each tick.
-        Orchestrates signal -> decision -> execution pipeline.
-        """
         signal_payload = self.signal_provider.get_signal()
-        self.state_store.save_signal_state(signal_payload)
+        signal_state = SignalState(
+            last_signal=signal_payload.signal.value,
+            signal_timestamp=int(signal_payload.timestamp.timestamp()),
+            reason=signal_payload.reason,
+        )
+        self.state_store.save_signal_state(signal_state)
 
         position_state = self.state_store.get_position_state()
         if position_state is None:
             position_state = PositionState(symbol=self.config.symbol)
             self.state_store.save_position_state(position_state)
 
-        action = self.action_resolver.resolve(signal_payload.signal, position_state)
-        self._current_action = action
+        order_state = self.state_store.get_order_state()
+        if order_state is None:
+            order_state = OrderState()
+            self.state_store.save_order_state(order_state)
 
-        allowed, reason = self.risk_manager.can_execute(
-            action, self.config.position_size, self.config.leverage
+        runtime_state = self.state_store.get_runtime_state()
+
+        context = DecisionContext(
+            signal_state=signal_payload,
+            position_state=position_state,
+            order_state=order_state,
+            runtime_state=runtime_state,
+            symbol=self.config.symbol,
+            now_ts=int(time.time()),
         )
 
-        if allowed and action != "NO_ACTION":
-            is_close = action == "CLOSE_POSITION"
-            order_intent = self.executor.prepare_order(
-                action, size=self.config.position_size, is_close=is_close
-            )
-            # In phase 1, we log but don't actually submit to exchange
-            self._log_order_intent(order_intent)
-            self.risk_manager.record_last_action()
+        result = self.controller.evaluate(context)
+        self._current_result = result
+
+        if result.order_intent:
+            self._log_order_intent(result.order_intent)
         else:
-            self._log_no_action(action, reason)
+            self._log_no_action(
+                result.action.value,
+                result.guard_reason or result.risk_reason or result.decision_reason,
+            )
 
     def _log_order_intent(self, intent: dict):
         print(f"[Strategy] Order intent: {intent}")
