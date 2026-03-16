@@ -17,11 +17,13 @@ from hummingbot_chan.execution.executor import Executor, OrderPolicy
 from hummingbot_chan.risk.risk_manager import RiskManager, RiskConfig
 from hummingbot_chan.strategy.controller import StrategyController
 from hummingbot_chan.strategy.result import EvaluationResult
+from hummingbot_chan.connectors.perp_adapter import PerpAdapter
 
 
 class ChanPerpStrategy:
-    def __init__(self, config: StrategyConfig):
+    def __init__(self, config: StrategyConfig, adapter: Optional[PerpAdapter] = None):
         self.config = config
+        self._adapter = adapter
         self.state_store = StateStore()
         self.signal_provider = StubSignalProvider(
             symbol=config.symbol, fixed_signal=None
@@ -36,7 +38,8 @@ class ChanPerpStrategy:
             )
         )
         executor = Executor(
-            OrderPolicy(symbol=config.symbol, connector_name=config.connector_name)
+            OrderPolicy(symbol=config.symbol, connector_name=config.connector_name),
+            adapter=adapter,
         )
 
         self.controller = StrategyController(
@@ -46,6 +49,7 @@ class ChanPerpStrategy:
             executor=executor,
             position_size=config.position_size,
             leverage=config.leverage,
+            adapter=adapter,
         )
 
         self._current_result: Optional[EvaluationResult] = None

@@ -5,6 +5,8 @@ from hummingbot_chan.execution.guard import ExecutionGuard, GuardConfig
 from hummingbot_chan.execution.executor import Executor
 from hummingbot_chan.risk.risk_manager import RiskManager, RiskConfig
 from hummingbot_chan.strategy.result import EvaluationResult
+from hummingbot_chan.connectors.perp_adapter import PerpAdapter
+from hummingbot_chan.connectors.models import ConnectorStatus
 
 
 class StrategyController:
@@ -16,6 +18,7 @@ class StrategyController:
         executor: Executor,
         position_size: float,
         leverage: int,
+        adapter: PerpAdapter = None,
     ):
         self.action_resolver = action_resolver
         self.execution_guard = execution_guard
@@ -23,8 +26,33 @@ class StrategyController:
         self.executor = executor
         self.position_size = position_size
         self.leverage = leverage
+        self.adapter = adapter
 
     def evaluate(self, context: DecisionContext) -> EvaluationResult:
+        if self.adapter is not None:
+            health = self.adapter.fetch_health()
+            if health.status != ConnectorStatus.HEALTHY:
+                return EvaluationResult(
+                    action=ActionType.NO_ACTION,
+                    guard_passed=False,
+                    guard_reason=f"connector {health.status.value}",
+                    risk_passed=True,
+                    risk_reason=None,
+                    order_intent=None,
+                    decision_reason="connector unavailable",
+                )
+
+        if context.runtime_state is not None and context.runtime_state.sync_stale:
+            return EvaluationResult(
+                action=ActionType.NO_ACTION,
+                guard_passed=False,
+                guard_reason="position state not synced",
+                risk_passed=True,
+                risk_reason=None,
+                order_intent=None,
+                decision_reason="sync stale",
+            )
+
         action = self.action_resolver.resolve(context)
 
         if action == ActionType.NO_ACTION:
@@ -66,7 +94,7 @@ class StrategyController:
                 decision_reason="blocked by risk manager",
             )
 
-        order_intent = self.executor.prepare_order(action, self.position_size)
+        result = self.executor.submit(action, self.position_size)
         self.execution_guard.record_action()
 
         return EvaluationResult(
@@ -75,6 +103,8 @@ class StrategyController:
             guard_reason=None,
             risk_passed=True,
             risk_reason=None,
-            order_intent=order_intent,
-            decision_reason=f"executed {action.value}",
+            order_intent=result.order_intent,
+            decision_reason=f"executed {action.value}"
+            if result.submitted
+            else f"failed: {result.error}",
         )
