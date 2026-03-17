@@ -1,5 +1,9 @@
 """Native bridge for Hummingbot host input translation
 
+PRIMARY PATH:
+    1. Use to_dataframe() to convert market input to canonical DataFrame
+    2. Use run_native_backtest(df, ...) for backtest/replay execution
+
 This bridge translates Hummingbot-native market data objects
 into the format expected by the Chan signal layer.
 """
@@ -14,15 +18,35 @@ from hummingbot_chan.hb_integration.native_strategy import NativeChanStrategy
 
 @dataclass
 class BridgeResult:
-    """Result from native bridge processing."""
+    """Result from native bridge processing (secondary/compatibility)."""
 
     bars_processed: int
     actions_emitted: int
     action_history: List[Dict[str, Any]]
 
 
+@dataclass
+class NativeBacktestResult:
+    """Structured result from native backtest execution (PRIMARY result contract).
+
+    This is the canonical result object returned by run_native_backtest().
+    """
+
+    symbol: str
+    timeframe: str
+    bars_processed: int
+    signals_emitted: int
+    first_signal: Optional[Dict[str, Any]]
+    last_signal: Optional[Dict[str, Any]]
+    signal_history: List[Dict[str, Any]]
+
+
 class NativeBridge:
     """Bridge for translating Hummingbot-native inputs to Chan signals.
+
+    PRIMARY PATH:
+        - to_dataframe(market_input) -> pd.DataFrame  # canonical DataFrame
+        - run_native_backtest(df, ...) -> NativeBacktestResult  # primary entrypoint
 
     This is the PRIMARY translation layer between Hummingbot-native
     market data and the Chan signal generation pipeline.
@@ -41,6 +65,53 @@ class NativeBridge:
             symbol=symbol,
             min_bars=min_bars,
         )
+
+    def to_dataframe(self, market_input: Any) -> Optional[pd.DataFrame]:
+        """Convert market input to canonical DataFrame (PRIMARY translation helper).
+
+        This is the explicit DataFrame translation entrypoint. Use this to
+        convert various input formats to the canonical DataFrame format required
+        by the Chan signal layer.
+
+        Supported inputs:
+        - pd.DataFrame: pass through (after column normalization)
+        - List[Dict]: convert candle list to DataFrame
+        - Dict: convert dict with array values to DataFrame, or single candle dict
+
+        Args:
+            market_input: Market data in any supported format
+
+        Returns:
+            Canonical DataFrame with close, high, low, volume columns, or None
+        """
+        if market_input is None:
+            return None
+
+        if isinstance(market_input, pd.DataFrame):
+            return self.translate_dataframe(market_input)
+
+        if isinstance(market_input, list):
+            if len(market_input) == 0:
+                return None
+            df_data = {}
+            for candle in market_input:
+                translated = self.translate_candle(candle)
+                for k, v in translated.items():
+                    if k not in df_data:
+                        df_data[k] = []
+                    df_data[k].append(v)
+            return pd.DataFrame(df_data)
+
+        if isinstance(market_input, dict):
+            if "close" in market_input and isinstance(
+                market_input["close"], (list, pd.Series)
+            ):
+                return pd.DataFrame(market_input)
+            else:
+                translated = self.translate_candle(market_input)
+                return pd.DataFrame([translated])
+
+        return None
 
     def translate_candle(self, candle: Dict[str, Any]) -> Dict[str, Any]:
         """Translate a single candle to OHLCV dict.
@@ -160,4 +231,70 @@ class NativeBridge:
             bars_processed=len(candles),
             actions_emitted=actions_emitted,
             action_history=action_history,
+        )
+
+    def run_native_backtest(
+        self,
+        df: pd.DataFrame,
+    ) -> NativeBacktestResult:
+        """Run native backtest with DataFrame input (PRIMARY backtest entrypoint).
+
+        This is the canonical primary entrypoint for running backtests/replays
+        with the Chan signal pipeline. It accepts a DataFrame and returns
+        a structured NativeBacktestResult.
+
+        Usage:
+            from hummingbot_chan.hb_integration import NativeBridge
+            import pandas as pd
+
+            df = pd.DataFrame({
+                "close": [...],
+                "high": [...],
+                "low": [...],
+                "volume": [...],
+            })
+            bridge = NativeBridge(symbol="BTC-USDT", min_bars=50)
+            result = bridge.run_native_backtest(df)
+
+        Args:
+            df: OHLCV DataFrame with close, high, low, volume columns
+
+        Returns:
+            NativeBacktestResult with structured signal history
+        """
+        signal_history = []
+        first_signal = None
+        last_signal = None
+
+        for i in range(self.min_bars, len(df)):
+            df_slice = df.iloc[: i + 1]
+            action = self.strategy.evaluate_df(df_slice)
+
+            if action is not None:
+                signal_dict = {
+                    "action": action.action,
+                    "signal": action.signal.value if action.signal else None,
+                    "reason": action.reason,
+                    "price": action.price,
+                    "timestamp": action.timestamp,
+                    "bar_index": i,
+                }
+                signal_history.append(signal_dict)
+
+                if first_signal is None:
+                    first_signal = signal_dict
+                last_signal = signal_dict
+
+        signals_emitted = sum(
+            1 for s in signal_history if s["action"] in ("BUY", "SELL")
+        )
+
+        return NativeBacktestResult(
+            symbol=self.symbol,
+            timeframe=self.timeframe,
+            bars_processed=len(df),
+            signals_emitted=signals_emitted,
+            first_signal=first_signal,
+            last_signal=last_signal,
+            signal_history=signal_history,
         )

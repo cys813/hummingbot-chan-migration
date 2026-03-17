@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 from hummingbot_chan.hb_integration.native_bridge import (
     BridgeResult,
+    NativeBacktestResult,
     NativeBridge,
 )
 
@@ -179,3 +180,128 @@ def test_run_backtest_records_actions():
     result = bridge.run_backtest(candles)
     # Action history should have entries for each processed bar
     assert len(result.action_history) >= 0
+
+
+def test_to_dataframe_with_dataframe():
+    """Test to_dataframe with DataFrame input."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    df = pd.DataFrame(
+        {
+            "close": [50000, 50100, 50200],
+            "high": [50100, 50200, 50300],
+            "low": [49900, 50000, 50100],
+            "volume": [100, 110, 120],
+        }
+    )
+    result = bridge.to_dataframe(df)
+    assert result is not None
+    assert isinstance(result, pd.DataFrame)
+    assert "close" in result.columns
+
+
+def test_to_dataframe_with_list():
+    """Test to_dataframe with list of candles."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    candles = [
+        {"close": 50000, "high": 50100, "low": 49900, "volume": 100},
+        {"close": 50100, "high": 50200, "low": 50000, "volume": 110},
+    ]
+    result = bridge.to_dataframe(candles)
+    assert result is not None
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == 2
+
+
+def test_to_dataframe_with_dict_array():
+    """Test to_dataframe with dict containing array values."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    market_data = {
+        "close": [50000, 50100, 50200],
+        "high": [50100, 50200, 50300],
+        "low": [49900, 50000, 50100],
+        "volume": [100, 110, 120],
+    }
+    result = bridge.to_dataframe(market_data)
+    assert result is not None
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == 3
+
+
+def test_to_dataframe_with_single_dict():
+    """Test to_dataframe with single candle dict."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    candle = {"close": 50000, "high": 50100, "low": 49900, "volume": 100}
+    result = bridge.to_dataframe(candle)
+    assert result is not None
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == 1
+
+
+def test_to_dataframe_with_empty_list():
+    """Test to_dataframe returns None for empty list."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    result = bridge.to_dataframe([])
+    assert result is None
+
+
+def test_to_dataframe_with_unsupported():
+    """Test to_dataframe returns None for unsupported input."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    result = bridge.to_dataframe("invalid")
+    assert result is None
+
+
+def test_run_native_backtest_returns_native_result():
+    """Test run_native_backtest returns NativeBacktestResult."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest(df)
+    assert isinstance(result, NativeBacktestResult)
+    assert result.symbol == "BTC-USDT"
+    assert result.timeframe == "1h"
+    assert result.bars_processed == 100
+
+
+def test_run_native_backtest_has_structured_fields():
+    """Test run_native_backtest has all required structured fields."""
+    bridge = NativeBridge(symbol="ETH-USDT", timeframe="4h", min_bars=10)
+    df = pd.DataFrame(
+        {
+            "close": list(range(3000, 3100)),
+            "high": list(range(3010, 3110)),
+            "low": list(range(2990, 3090)),
+            "volume": [50] * 100,
+        }
+    )
+    result = bridge.run_native_backtest(df)
+    assert hasattr(result, "symbol")
+    assert hasattr(result, "timeframe")
+    assert hasattr(result, "bars_processed")
+    assert hasattr(result, "signals_emitted")
+    assert hasattr(result, "first_signal")
+    assert hasattr(result, "last_signal")
+    assert hasattr(result, "signal_history")
+    assert isinstance(result.signal_history, list)
+
+
+def test_run_native_backtest_with_insufficient_data():
+    """Test run_native_backtest handles insufficient data gracefully."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=50)
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 110)),
+            "high": list(range(101, 111)),
+            "low": list(range(99, 109)),
+            "volume": [10] * 10,
+        }
+    )
+    result = bridge.run_native_backtest(df)
+    assert isinstance(result, NativeBacktestResult)
+    assert result.bars_processed == 10

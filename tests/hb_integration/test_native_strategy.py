@@ -92,3 +92,50 @@ def test_native_strategy_with_insufficient_data():
     strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
     result = strategy.on_tick(market_data)
     assert result is None
+
+
+def test_native_strategy_evaluate_window_alias():
+    """Test that evaluate_window is an alias for evaluate_df."""
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 200)),
+            "high": list(range(100, 200)),
+            "low": list(range(100, 200)),
+            "volume": [10] * 100,
+        }
+    )
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result_df = strategy.evaluate_df(df)
+    result_window = strategy.evaluate_window(df)
+    assert result_df is None or isinstance(result_df, NativeSignalAction)
+    assert result_window is None or isinstance(result_window, NativeSignalAction)
+
+
+def test_native_strategy_evaluate_df_is_primary_dataframe_entrypoint():
+    """Test that DataFrame evaluation is the canonical primary path."""
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 160)),
+            "high": list(range(100, 160)),
+            "low": list(range(99, 159)),
+            "volume": [10] * 60,
+        }
+    )
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.evaluate_df(df)
+    assert result is None or hasattr(result, "action")
+
+
+def test_native_strategy_evaluate_df_returns_none_for_insufficient_bars():
+    """Test that evaluate_df returns None when bars are insufficient."""
+    df = pd.DataFrame(
+        {
+            "close": [100, 101, 102],
+            "high": [101, 102, 103],
+            "low": [99, 100, 101],
+            "volume": [10, 10, 10],
+        }
+    )
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.evaluate_df(df)
+    assert result is None

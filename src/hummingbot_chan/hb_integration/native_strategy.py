@@ -1,8 +1,20 @@
 """Hummingbot-native Chan strategy wrapper
 
-This module provides the primary integration path to Hummingbot's native
-strategy/backtest engine. The custom Chan signal logic lives here,
-and Hummingbot-native host interfaces consume this wrapper.
+PRIMARY PATH: DataFrame-first evaluation via evaluate_df()
+This is the canonical entrypoint for native runtime/backtest integration.
+
+Usage:
+    from hummingbot_chan.hb_integration.native_strategy import NativeChanStrategy
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "close": [100, 101, 102, ...],
+        "high": [101, 102, 103, ...],
+        "low": [99, 100, 101, ...],
+        "volume": [1000, 1000, 1000, ...],
+    })
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.evaluate_df(df)  # PRIMARY ENTRYPOINT
 
 Note: This is the PRIMARY integration path. The older signal_strategy.py
 and backtest_adapter.py remain as secondary/transitional helpers.
@@ -129,10 +141,14 @@ class NativeChanStrategy:
             return "HOLD"
 
     def evaluate_df(self, df: pd.DataFrame) -> Optional[NativeSignalAction]:
-        """Evaluate a DataFrame directly (for testing/integration).
+        """Evaluate a DataFrame directly (PRIMARY evaluation path).
+
+        This is the canonical DataFrame-first entrypoint for native runtime
+        and backtest integration. Use this method as the primary way to
+        evaluate market data and generate Chan signals.
 
         Args:
-            df: OHLCV DataFrame
+            df: OHLCV DataFrame with at least close, high, low, volume columns
 
         Returns:
             NativeSignalAction if actionable, None otherwise
@@ -154,3 +170,17 @@ class NativeChanStrategy:
             price=df["close"].iloc[-1],
             timestamp=int(pd.Timestamp.now().timestamp() * 1000),
         )
+
+    def evaluate_window(self, df: pd.DataFrame) -> Optional[NativeSignalAction]:
+        """Evaluate a candle window (alias for evaluate_df).
+
+        Semantic alias for evaluate_df - use when working with
+        sliding window or candle-based evaluation.
+
+        Args:
+            df: OHLCV DataFrame
+
+        Returns:
+            NativeSignalAction if actionable, None otherwise
+        """
+        return self.evaluate_df(df)

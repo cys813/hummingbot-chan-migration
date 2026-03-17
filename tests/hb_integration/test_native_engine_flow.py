@@ -140,3 +140,55 @@ def test_bridge_preserves_symbol():
     assert bridge.symbol == "BTC-USDT"
     assert bridge.timeframe == "4h"
     assert bridge.strategy.symbol == "BTC-USDT"
+
+
+def test_primary_native_backtest_entrypoint():
+    """Test the primary native backtest entrypoint accepts DataFrame."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest(df)
+    assert result.symbol == "BTC-USDT"
+    assert result.bars_processed == 100
+
+
+def test_primary_native_backtest_structured_output():
+    """Test primary entrypoint returns structured result."""
+    bridge = NativeBridge(symbol="ETH-USDT", timeframe="1h", min_bars=10)
+    df = pd.DataFrame(
+        {
+            "close": list(range(3000, 3100)),
+            "high": list(range(3010, 3110)),
+            "low": list(range(2990, 3090)),
+            "volume": [50] * 100,
+        }
+    )
+    result = bridge.run_native_backtest(df)
+    assert hasattr(result, "symbol")
+    assert hasattr(result, "timeframe")
+    assert hasattr(result, "bars_processed")
+    assert hasattr(result, "signals_emitted")
+    assert hasattr(result, "first_signal")
+    assert hasattr(result, "last_signal")
+    assert hasattr(result, "signal_history")
+
+
+def test_primary_path_dataframe_first_contract():
+    """Test that primary path is DataFrame-first."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=20)
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 200)),
+            "high": list(range(101, 201)),
+            "low": list(range(99, 199)),
+            "volume": [10] * 100,
+        }
+    )
+    result = bridge.run_native_backtest(df)
+    assert isinstance(result.signal_history, list)
