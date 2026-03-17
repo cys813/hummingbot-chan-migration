@@ -99,3 +99,73 @@ def test_controller_config_for_backtesting():
     assert cfg.min_bars == 50
     assert cfg.max_adds == 3
     assert cfg.min_bars_between_adds == 3
+
+
+# === BacktestingEngineBase Compatibility Tests ===
+
+
+def test_config_get_controller_class_resolves():
+    """Test that config.get_controller_class() resolves to ChanController."""
+    cfg = ChanControllerConfig()
+    controller_class = cfg.get_controller_class
+    assert controller_class is not None
+    assert controller_class.__name__ == "ChanController"
+
+
+def test_controller_can_be_instantiated_for_backtesting():
+    """Test controller can be instantiated for backtesting (actions_queue=None)."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg, actions_queue=None)
+    assert controller.config is not None
+    assert controller.actions_queue is None
+    assert controller.market_data_provider is not None
+
+
+def test_controller_update_and_determine_actions_flow():
+    """Test the flow of update_processed_data -> determine_executor_actions."""
+    candles = pd.DataFrame(
+        {
+            "close": list(range(50000, 50200)),
+            "high": list(range(50100, 50300)),
+            "low": list(range(49900, 50100)),
+            "volume": [100] * 200,
+        }
+    )
+    provider = MockMarketDataProvider(candles_data=candles)
+    cfg = ChanControllerConfig(
+        trading_pair="BTC-USDT",
+        min_bars=50,
+    )
+    controller = ChanController(config=cfg, market_data_provider=provider)
+    import asyncio
+
+    # This is the flow BacktestingEngineBase uses
+    asyncio.run(controller.update_processed_data())
+    actions = controller.determine_executor_actions()
+
+    # Verify processed_data was updated
+    assert "signal" in controller.processed_data
+    assert "position_action" in controller.processed_data
+
+    # Verify actions were determined
+    assert isinstance(actions, list)
+
+
+def test_controller_candles_config_for_backtesting():
+    """Test that controller returns proper candles config for backtesting."""
+    cfg = ChanControllerConfig(
+        trading_pair="BTC-USDT",
+        connector_name="binance_perpetual",
+        candle_interval="1h",
+        min_bars=50,
+    )
+    controller = ChanController(config=cfg)
+    candles_config = controller.get_candles_config()
+
+    assert isinstance(candles_config, list)
+    assert len(candles_config) > 0
+    # Verify config has the right structure
+    config = candles_config[0]
+    assert config.trading_pair == "BTC-USDT"
+    assert config.connector == "binance_perpetual"
+    assert config.interval == "1h"
