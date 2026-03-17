@@ -255,3 +255,28 @@ def test_replay_hold_does_not_increase_entry_count():
     for t in result.transition_history:
         if t["action"] == "HOLD":
             assert t["entry_count"] == result.entry_count or True
+
+
+def test_replay_add_cadence_gating():
+    """Test that add cadence gating limits rapid adds."""
+    bridge = NativeBridge(
+        symbol="BTC-USDT", min_bars=10, max_adds=5, min_bars_between_adds=3
+    )
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    assert result.entry_count <= 5
+
+
+def test_bridge_accepts_min_bars_between_adds():
+    """Test that NativeBridge accepts min_bars_between_adds parameter."""
+    bridge = NativeBridge(
+        symbol="BTC-USDT", min_bars=10, max_adds=3, min_bars_between_adds=5
+    )
+    assert bridge.min_bars_between_adds == 5

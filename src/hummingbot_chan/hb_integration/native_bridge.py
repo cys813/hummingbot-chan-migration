@@ -68,15 +68,18 @@ class NativeBridge:
         timeframe: str = "1h",
         min_bars: int = 50,
         max_adds: int = 3,
+        min_bars_between_adds: int = 3,
     ):
         self.symbol = symbol
         self.timeframe = timeframe
         self.min_bars = min_bars
         self.max_adds = max_adds
+        self.min_bars_between_adds = min_bars_between_adds
         self.strategy = NativeChanStrategy(
             symbol=symbol,
             min_bars=min_bars,
             max_adds=max_adds,
+            min_bars_between_adds=min_bars_between_adds,
         )
 
     def to_dataframe(self, market_input: Any) -> Optional[pd.DataFrame]:

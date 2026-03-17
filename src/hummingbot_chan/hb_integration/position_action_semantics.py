@@ -41,6 +41,8 @@ class PositionAwareState:
     - entry_count: number of entries/adds made
     - last_signal: last raw signal received
     - last_action: last position-aware action taken
+    - last_add_bar_index: bar index of last add action
+    - last_add_direction: direction of last add (LONG/SHORT)
     """
 
     effective_side: EffectiveSide = EffectiveSide.FLAT
@@ -48,10 +50,30 @@ class PositionAwareState:
     last_signal: Optional[str] = None
     last_action: Optional[PositionAwareActionType] = None
     max_adds: int = 3
+    min_bars_between_adds: int = 3
+    last_add_bar_index: Optional[int] = None
+    last_add_direction: Optional[str] = None
 
     def can_add(self) -> bool:
         """Check if more positions can be added."""
         return self.entry_count < self.max_adds
+
+    def can_add_with_cadence(self, bar_index: int, direction: str) -> bool:
+        """Check if add is allowed based on cadence gating."""
+        if not self.can_add():
+            return False
+        if self.last_add_bar_index is None:
+            return True
+        if self.last_add_direction != direction:
+            return True
+        bars_since_last_add = bar_index - self.last_add_bar_index
+        return bars_since_last_add >= self.min_bars_between_adds
+
+    def record_add(self, bar_index: int, direction: str):
+        """Record an add action for cadence tracking."""
+        self.last_add_bar_index = bar_index
+        self.last_add_direction = direction
+        self.entry_count += 1
 
     def reset(self):
         """Reset state to flat."""
@@ -59,6 +81,8 @@ class PositionAwareState:
         self.entry_count = 0
         self.last_signal = None
         self.last_action = None
+        self.last_add_bar_index = None
+        self.last_add_direction = None
 
 
 @dataclass
@@ -78,10 +102,14 @@ class PositionActionResolver:
 
     This resolver takes raw Chan signals and converts them to
     position-aware actions based on current effective state.
+    Supports add cadence gating to prevent rapid position saturation.
     """
 
-    def __init__(self, max_adds: int = 3):
-        self.state = PositionAwareState(max_adds=max_adds)
+    def __init__(self, max_adds: int = 3, min_bars_between_adds: int = 3):
+        self.state = PositionAwareState(
+            max_adds=max_adds,
+            min_bars_between_adds=min_bars_between_adds,
+        )
         self.transition_history: list[TransitionRecord] = []
 
     def reset(self):
@@ -126,9 +154,11 @@ class PositionActionResolver:
 
         elif self.state.effective_side == EffectiveSide.LONG:
             if raw_signal == "LONG":
-                if is_fresh_actionable and self.state.can_add():
+                if is_fresh_actionable and self.state.can_add_with_cadence(
+                    bar_index, "LONG"
+                ):
                     action = PositionAwareActionType.ADD_LONG
-                    self.state.entry_count += 1
+                    self.state.record_add(bar_index, "LONG")
                 else:
                     action = PositionAwareActionType.HOLD
             elif raw_signal == "SHORT":
@@ -140,9 +170,11 @@ class PositionActionResolver:
 
         elif self.state.effective_side == EffectiveSide.SHORT:
             if raw_signal == "SHORT":
-                if is_fresh_actionable and self.state.can_add():
+                if is_fresh_actionable and self.state.can_add_with_cadence(
+                    bar_index, "SHORT"
+                ):
                     action = PositionAwareActionType.ADD_SHORT
-                    self.state.entry_count += 1
+                    self.state.record_add(bar_index, "SHORT")
                 else:
                     action = PositionAwareActionType.HOLD
             elif raw_signal == "LONG":

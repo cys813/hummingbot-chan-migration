@@ -78,6 +78,7 @@ class NativeChanStrategy:
         config: Optional[ChanConfig] = None,
         min_bars: int = 50,
         max_adds: int = 3,
+        min_bars_between_adds: int = 3,
     ):
         self.symbol = symbol
         self.config = config if config is not None else ChanConfig()
@@ -87,7 +88,10 @@ class NativeChanStrategy:
             symbol=symbol,
             min_bars=min_bars,
         )
-        self.position_resolver = PositionActionResolver(max_adds=max_adds)
+        self.position_resolver = PositionActionResolver(
+            max_adds=max_adds,
+            min_bars_between_adds=min_bars_between_adds,
+        )
 
     def on_tick(self, market_data: Dict[str, Any]) -> Optional[NativeSignalAction]:
         """Process a single tick/bar from Hummingbot-native host.

@@ -211,3 +211,90 @@ def test_get_summary():
     assert summary["entry_count"] == 1
     assert summary["last_signal"] == "LONG"
     assert summary["transitions"] == 1
+
+
+def test_position_aware_state_tracks_last_add_metadata():
+    """Test that state tracks last add bar index and direction."""
+    state = PositionAwareState()
+    assert state.last_add_bar_index is None
+    assert state.last_add_direction is None
+    state.record_add(10, "LONG")
+    assert state.last_add_bar_index == 10
+    assert state.last_add_direction == "LONG"
+
+
+def test_position_aware_state_can_add_with_cadence():
+    """Test cadence gating logic."""
+    state = PositionAwareState(max_adds=3, min_bars_between_adds=3)
+    assert state.can_add_with_cadence(0, "LONG") is True
+    state.record_add(0, "LONG")
+    assert state.can_add_with_cadence(1, "LONG") is False
+    assert state.can_add_with_cadence(2, "LONG") is False
+    assert state.can_add_with_cadence(3, "LONG") is True
+
+
+def test_position_aware_state_cadence_resets_on_direction_change():
+    """Test that cadence allows add when direction changes."""
+    state = PositionAwareState(max_adds=3, min_bars_between_adds=3)
+    state.record_add(0, "LONG")
+    assert state.can_add_with_cadence(1, "LONG") is False
+    assert state.can_add_with_cadence(1, "SHORT") is True
+
+
+def test_add_blocked_by_cadence():
+    """Test add blocked when min_bars_between_adds not satisfied."""
+    resolver = PositionActionResolver(max_adds=3, min_bars_between_adds=3)
+    resolver.resolve("LONG", bar_index=0)
+    resolver.resolve("LONG", bar_index=1, is_fresh_actionable=True)
+    action = resolver.resolve("LONG", bar_index=2, is_fresh_actionable=True)
+    assert action == PositionAwareActionType.HOLD
+
+
+def test_add_allowed_after_cadence():
+    """Test add allowed after min_bars_between_adds satisfied."""
+    resolver = PositionActionResolver(max_adds=3, min_bars_between_adds=3)
+    resolver.resolve("LONG", bar_index=0)
+    resolver.resolve("LONG", bar_index=1, is_fresh_actionable=True)
+    action = resolver.resolve("LONG", bar_index=4, is_fresh_actionable=True)
+    assert action == PositionAwareActionType.ADD_LONG
+
+
+def test_add_requires_fresh_actionable():
+    """Test add blocked without fresh actionable trigger."""
+    resolver = PositionActionResolver(max_adds=3, min_bars_between_adds=1)
+    resolver.resolve("LONG", bar_index=0)
+    action = resolver.resolve("LONG", bar_index=2, is_fresh_actionable=False)
+    assert action == PositionAwareActionType.HOLD
+
+
+def test_add_allowed_with_fresh_actionable_and_cadence():
+    """Test add allowed with both fresh actionable and cadence satisfied."""
+    resolver = PositionActionResolver(max_adds=3, min_bars_between_adds=2)
+    resolver.resolve("LONG", bar_index=0)
+    action = resolver.resolve("LONG", bar_index=3, is_fresh_actionable=True)
+    assert action == PositionAwareActionType.ADD_LONG
+
+
+def test_reversal_unaffected_by_add_cadence():
+    """Test reversal still works regardless of add cadence."""
+    resolver = PositionActionResolver(max_adds=3, min_bars_between_adds=10)
+    resolver.resolve("LONG", bar_index=0)
+    action = resolver.resolve("SHORT", bar_index=1)
+    assert action == PositionAwareActionType.REVERSE_TO_SHORT
+
+
+def test_add_cadence_short_direction():
+    """Test add cadence works for SHORT direction."""
+    resolver = PositionActionResolver(max_adds=3, min_bars_between_adds=3)
+    resolver.resolve("SHORT", bar_index=0)
+    resolver.resolve("SHORT", bar_index=1, is_fresh_actionable=True)
+    action = resolver.resolve("SHORT", bar_index=2, is_fresh_actionable=True)
+    assert action == PositionAwareActionType.HOLD
+    action = resolver.resolve("SHORT", bar_index=5, is_fresh_actionable=True)
+    assert action == PositionAwareActionType.ADD_SHORT
+
+
+def test_resolver_accepts_min_bars_between_adds():
+    """Test resolver accepts min_bars_between_adds parameter."""
+    resolver = PositionActionResolver(max_adds=5, min_bars_between_adds=5)
+    assert resolver.state.min_bars_between_adds == 5
