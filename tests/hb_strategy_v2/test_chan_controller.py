@@ -82,7 +82,10 @@ def test_determine_executor_actions():
     }
     actions = controller.determine_executor_actions()
     assert len(actions) > 0
-    assert actions[0]["action"] == "create"
+    # New native interface returns CreateExecutorAction objects
+    from hummingbot.strategy_v2.models.executor_actions import CreateExecutorAction
+
+    assert isinstance(actions[0], CreateExecutorAction)
 
 
 def test_determine_executor_actions_hold():
@@ -122,3 +125,86 @@ def test_controller_has_position_resolver():
     assert controller.position_resolver is not None
     assert controller.position_resolver.state.max_adds == 3
     assert controller.position_resolver.state.min_bars_between_adds == 3
+
+
+# === Native DirectionalTradingControllerBase Tests ===
+
+
+def test_controller_inherits_from_directional_trading_base():
+    """Test that ChanController inherits from DirectionalTradingControllerBase."""
+    from hummingbot.strategy_v2.controllers.directional_trading_controller_base import (
+        DirectionalTradingControllerBase,
+    )
+
+    assert issubclass(ChanController, DirectionalTradingControllerBase)
+
+
+def test_controller_has_required_native_attributes():
+    """Test that controller has all required native attributes."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    # From ControllerBase
+    assert hasattr(controller, "config")
+    assert hasattr(controller, "market_data_provider")
+    assert hasattr(controller, "actions_queue")
+    assert hasattr(controller, "processed_data")
+    assert hasattr(controller, "executors_info")
+    assert hasattr(controller, "positions_held")
+    assert hasattr(controller, "performance_report")
+
+
+def test_controller_has_abstract_methods():
+    """Test that controller implements required abstract methods."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    # Required abstract methods
+    assert callable(controller.update_processed_data)
+    assert callable(controller.determine_executor_actions)
+    assert callable(controller.to_format_status)
+
+
+def test_controller_has_native_helper_methods():
+    """Test that controller has native helper methods."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    # Additional native methods from DirectionalTradingControllerBase
+    assert callable(controller.get_candles_config)
+    assert callable(controller.create_actions_proposal)
+    assert callable(controller.stop_actions_proposal)
+    assert callable(controller.can_create_executor)
+    assert callable(controller.get_executor_config)
+
+
+def test_controller_get_candles_config():
+    """Test get_candles_config returns expected config."""
+    cfg = ChanControllerConfig(
+        trading_pair="BTC-USDT",
+        connector_name="binance_perpetual",
+        candle_interval="1h",
+    )
+    controller = ChanController(config=cfg)
+    candles_config = controller.get_candles_config()
+    assert isinstance(candles_config, list)
+
+
+def test_controller_to_format_status():
+    """Test to_format_status returns list."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    status_lines = controller.to_format_status()
+    assert isinstance(status_lines, list)
+
+
+def test_controller_can_be_instantiated_with_none_actions_queue():
+    """Test controller can be instantiated with actions_queue=None (for backtesting)."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg, actions_queue=None)
+    assert controller.actions_queue is None
+
+
+def test_controller_executors_info_initializes_as_list():
+    """Test that executors_info initializes as empty list."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    assert controller.executors_info == []
+    assert isinstance(controller.executors_info, list)

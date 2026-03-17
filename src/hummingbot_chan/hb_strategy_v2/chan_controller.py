@@ -1,16 +1,26 @@
 """Chan controller for strategy_v2 integration."""
 
+import asyncio
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
+from hummingbot.data_feed.market_data_provider import MarketDataProvider
 
 from hummingbot_chan.chan_adapter.signal_provider import ChanSignalProvider
 from hummingbot_chan.chan_core.models import ChanConfig
 from hummingbot_chan.hb_integration.position_action_semantics import (
     PositionActionResolver,
-    PositionAwareActionType,
 )
 from hummingbot_chan.hb_strategy_v2.chan_controller_config import ChanControllerConfig
+from hummingbot.strategy_v2.controllers.directional_trading_controller_base import (
+    DirectionalTradingControllerBase,
+)
+from hummingbot.strategy_v2.executors.position_executor.data_types import (
+    PositionExecutorConfig,
+    TripleBarrierConfig,
+)
+from hummingbot.strategy_v2.models.executor_actions import ExecutorAction
 
 
 class MockMarketDataProvider:
@@ -23,14 +33,36 @@ class MockMarketDataProvider:
     def __init__(self, candles_data: Optional[pd.DataFrame] = None):
         self.candles_data = candles_data
         self.current_idx = 0
+        self._time = 0.0
+        self.ready = True
 
     def get_price(self, connector_name: str, trading_pair: str) -> float:
         if self.candles_data is not None and len(self.candles_data) > 0:
             return self.candles_data["close"].iloc[-1]
         return 50000.0
 
+    def initialize_rate_sources(self, connector_pairs: List) -> None:
+        """Initialize rate sources (no-op for mock)."""
+        pass
 
-class ChanController:
+    def initialize_candles_feed(self, candles_config) -> None:
+        """Initialize candles feed (no-op for mock)."""
+        pass
+
+    def time(self) -> float:
+        """Return current time."""
+        return self._time
+
+    def get_price_by_type(
+        self, connector_name: str, trading_pair: str, price_type: Any = None
+    ) -> "Decimal":
+        """Return price as Decimal."""
+        from decimal import Decimal
+
+        return Decimal(str(self.get_price(connector_name, trading_pair)))
+
+
+class ChanController(DirectionalTradingControllerBase):
     """Chan directional trading controller for strategy_v2 integration.
 
     This controller wraps the Chan signal generation pipeline and exposes
@@ -39,18 +71,26 @@ class ChanController:
     Key interfaces:
     - update_processed_data(): Updates signal/features from Chan pipeline
     - determine_executor_actions(): Returns executor actions based on signals
+    - get_candles_config(): Returns candle configuration for data feed
+    - to_format_status(): Returns status lines for display
     """
 
     def __init__(
         self,
         config: ChanControllerConfig,
-        market_data_provider: Optional[MockMarketDataProvider] = None,
-        actions_queue: Optional[List] = None,
+        market_data_provider: Optional[MarketDataProvider] = None,
+        actions_queue: Optional[asyncio.Queue] = None,
+        update_interval: float = 1.0,
     ):
-        self.config = config
-        self.market_data_provider = market_data_provider or MockMarketDataProvider()
-        self.actions_queue = actions_queue or []
+        # Call super().__init__ first - this sets up all native attributes
+        super().__init__(
+            config=config,
+            market_data_provider=market_data_provider or MockMarketDataProvider(),
+            actions_queue=actions_queue,
+            update_interval=update_interval,
+        )
 
+        # Initialize Chan-specific components
         chan_config = ChanConfig()
         self.signal_provider = ChanSignalProvider(
             config=chan_config,
@@ -61,14 +101,6 @@ class ChanController:
             max_adds=config.max_adds,
             min_bars_between_adds=config.min_bars_between_adds,
         )
-
-        self.processed_data: Dict[str, Any] = {
-            "signal": 0,
-            "features": pd.DataFrame(),
-            "position_action": "HOLD",
-            "effective_side": "FLAT",
-            "entry_count": 0,
-        }
 
     async def update_processed_data(self):
         """Update processed data based on current market state.
@@ -84,8 +116,8 @@ class ChanController:
                 "signal": 0,
                 "features": pd.DataFrame(),
                 "position_action": "HOLD",
-                "effective_side": "FLAT",
-                "entry_count": 0,
+                "effective_side": self.position_resolver.state.effective_side.value,
+                "entry_count": self.position_resolver.state.entry_count,
             }
             return
 
@@ -122,55 +154,99 @@ class ChanController:
             "position_action": position_action.value,
             "effective_side": self.position_resolver.state.effective_side.value,
             "entry_count": self.position_resolver.state.entry_count,
-            "reason": payload.reason if payload else "",
         }
 
-    def determine_executor_actions(self) -> List[Dict[str, Any]]:
+    def determine_executor_actions(self) -> List[ExecutorAction]:
         """Determine executor actions based on current signal.
 
         Returns a list of executor actions compatible with strategy_v2 expectations.
         """
+        from hummingbot.strategy_v2.models.executor_actions import CreateExecutorAction
+        from hummingbot.core.data_type.common import TradeType
+
         actions = []
-        signal = self.processed_data.get("signal", 0)
+
+        # Get position_action from processed_data (set by update_processed_data)
         position_action = self.processed_data.get("position_action", "HOLD")
 
         if position_action in ("ENTER_LONG", "ADD_LONG"):
             actions.append(
-                {
-                    "action": "create",
-                    "side": "BUY",
-                    "signal": signal,
-                }
+                CreateExecutorAction(
+                    controller_id=self.config.id,
+                    executor_config=self.get_executor_config(
+                        trade_type=TradeType.BUY,
+                        price=self.market_data_provider.get_price_by_type(
+                            self.config.connector_name,
+                            self.config.trading_pair,
+                        ),
+                        amount=self._get_executor_amount(),
+                    ),
+                )
             )
         elif position_action in ("ENTER_SHORT", "ADD_SHORT"):
             actions.append(
-                {
-                    "action": "create",
-                    "side": "SELL",
-                    "signal": signal,
-                }
-            )
-        elif position_action in ("REVERSE_TO_LONG",):
-            actions.append(
-                {
-                    "action": "reverse",
-                    "side": "BUY",
-                    "signal": signal,
-                }
-            )
-        elif position_action in ("REVERSE_TO_SHORT",):
-            actions.append(
-                {
-                    "action": "reverse",
-                    "side": "SELL",
-                    "signal": signal,
-                }
+                CreateExecutorAction(
+                    controller_id=self.config.id,
+                    executor_config=self.get_executor_config(
+                        trade_type=TradeType.SELL,
+                        price=self.market_data_provider.get_price_by_type(
+                            self.config.connector_name,
+                            self.config.trading_pair,
+                        ),
+                        amount=self._get_executor_amount(),
+                    ),
+                )
             )
 
         return actions
 
+    def _get_executor_amount(self) -> "Decimal":
+        """Calculate executor amount based on config."""
+        from decimal import Decimal
+
+        price = self.market_data_provider.get_price_by_type(
+            self.config.connector_name,
+            self.config.trading_pair,
+        )
+        return (
+            self.config.total_amount_quote
+            / price
+            / Decimal(str(self.config.max_executors_per_side))
+        )
+
+    def get_candles_config(self) -> List:
+        """Return candle configuration for this controller."""
+        from hummingbot.data_feed.candles_feed.data_types import CandlesConfig
+
+        return [
+            CandlesConfig(
+                connector=self.config.connector_name,
+                trading_pair=self.config.trading_pair,
+                interval=self.config.candle_interval,
+                max_records=self.config.min_bars * 2,
+            )
+        ]
+
+    def to_format_status(self) -> List[str]:
+        """Return status lines for display."""
+        return []
+
+    def get_executor_config(self, trade_type, price, amount):
+        """Get the executor config based on the trade_type, price and amount."""
+        return PositionExecutorConfig(
+            timestamp=self.market_data_provider.time(),
+            connector_name=self.config.connector_name,
+            trading_pair=self.config.trading_pair,
+            side=trade_type,
+            entry_price=price,
+            amount=amount,
+            triple_barrier_config=self.config.triple_barrier_config,
+            leverage=self.config.leverage,
+        )
+
+    # Preserve backward-compatible method
     def get_status(self) -> Dict[str, Any]:
-        """Get current controller status."""
+        """Get current controller status (backward compatibility)."""
         return {
             "controller_name": self.config.controller_name,
             "trading_pair": self.config.trading_pair,
