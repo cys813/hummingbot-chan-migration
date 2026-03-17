@@ -1,57 +1,64 @@
 """Chan controller config for strategy_v2 integration."""
 
+from decimal import Decimal
 from typing import Optional
 
-from pydantic import Field
+from pydantic import Field, field_validator
+
+from hummingbot.strategy_v2.controllers.directional_trading_controller_base import (
+    DirectionalTradingControllerConfigBase,
+)
+from hummingbot.strategy_v2.executors.position_executor.data_types import (
+    TrailingStop,
+)
 
 
-class ChanControllerConfig:
+class ChanControllerConfig(DirectionalTradingControllerConfigBase):
     """Configuration for Chan directional trading controller.
 
-    This config is designed to be compatible with Hummingbot's strategy_v2
-    controller config pattern while carrying Chan-specific parameters.
+    This config inherits from Hummingbot's DirectionalTradingControllerConfigBase
+    to provide native strategy_v2 compatibility while carrying Chan-specific parameters.
     """
 
-    def __init__(
-        self,
-        controller_name: str = "chan_controller",
-        controller_type: str = "directional_trading",
-        connector_name: str = "binance_perpetual",
-        trading_pair: str = "BTC-USDT",
-        candle_interval: str = "1h",
-        min_bars: int = 50,
-        max_adds: int = 3,
-        min_bars_between_adds: int = 3,
-    ):
-        self.controller_name = controller_name
-        self.controller_type = controller_type
-        self.connector_name = connector_name
-        self.trading_pair = trading_pair
-        self.candle_interval = candle_interval
-        self.min_bars = min_bars
-        self.max_adds = max_adds
-        self.min_bars_between_adds = min_bars_between_adds
-
-
-class ChanControllerConfigModel:
-    """Pydantic-style model for Chan controller config.
-
-    Provides validation and defaults compatible with strategy_v2 expectations.
-    """
-
+    # Controller identity
     controller_name: str = Field(default="chan_controller")
     controller_type: str = Field(default="directional_trading")
-    connector_name: str = Field(default="binance_perpetual")
+    # Override trading_pair default to match legacy expectation
     trading_pair: str = Field(default="BTC-USDT")
-    candle_interval: str = Field(default="1h")
-    min_bars: int = Field(default=50)
-    max_adds: int = Field(default=3)
-    min_bars_between_adds: int = Field(default=3)
+    connector_name: str = Field(default="binance_perpetual")
+
+    # Chan-specific parameters (not in native base)
+    candle_interval: str = Field(
+        default="1h",
+        description="Candle interval for Chan signal computation",
+    )
+    min_bars: int = Field(
+        default=50,
+        description="Minimum bars required before generating signals",
+    )
+    max_adds: int = Field(
+        default=3,
+        description="Maximum number of position adds allowed",
+    )
+    min_bars_between_adds: int = Field(
+        default=3,
+        description="Minimum bars between position adds",
+    )
+
+    # Set module for dynamic controller loading
+    __module__: str = "hummingbot_chan.hb_strategy_v2.chan_controller"
 
     def __init__(self, **data):
+        # Generate unique id if not provided
+        if "id" not in data or not data.get("id"):
+            from hummingbot.strategy_v2.utils.common import generate_unique_id
+
+            data["id"] = generate_unique_id()
         super().__init__(**data)
-        self._config = ChanControllerConfig(**data)
 
     @property
-    def config(self) -> ChanControllerConfig:
-        return self._config
+    def get_controller_class(self):
+        """Return the controller class for this config."""
+        from hummingbot_chan.hb_strategy_v2.chan_controller import ChanController
+
+        return ChanController
