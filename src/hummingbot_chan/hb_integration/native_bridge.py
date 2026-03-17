@@ -39,6 +39,15 @@ class NativeBacktestResult:
     first_signal: Optional[Dict[str, Any]]
     last_signal: Optional[Dict[str, Any]]
     signal_history: List[Dict[str, Any]]
+    signals_generated: int = 0
+    action_transitions: int = 0
+    transition_history: Optional[List[Dict[str, Any]]] = None
+    last_effective_side: str = "FLAT"
+    entry_count: int = 0
+
+    def __post_init__(self):
+        if self.transition_history is None:
+            self.transition_history = []
 
 
 class NativeBridge:
@@ -47,6 +56,7 @@ class NativeBridge:
     PRIMARY PATH:
         - to_dataframe(market_input) -> pd.DataFrame  # canonical DataFrame
         - run_native_backtest(df, ...) -> NativeBacktestResult  # primary entrypoint
+        - run_native_backtest_position_aware(df, ...) -> NativeBacktestResult  # position-aware
 
     This is the PRIMARY translation layer between Hummingbot-native
     market data and the Chan signal generation pipeline.
@@ -57,13 +67,16 @@ class NativeBridge:
         symbol: str,
         timeframe: str = "1h",
         min_bars: int = 50,
+        max_adds: int = 3,
     ):
         self.symbol = symbol
         self.timeframe = timeframe
         self.min_bars = min_bars
+        self.max_adds = max_adds
         self.strategy = NativeChanStrategy(
             symbol=symbol,
             min_bars=min_bars,
+            max_adds=max_adds,
         )
 
     def to_dataframe(self, market_input: Any) -> Optional[pd.DataFrame]:
@@ -297,4 +310,80 @@ class NativeBridge:
             first_signal=first_signal,
             last_signal=last_signal,
             signal_history=signal_history,
+        )
+
+    def run_native_backtest_position_aware(
+        self,
+        df: pd.DataFrame,
+    ) -> NativeBacktestResult:
+        """Run native backtest with position-aware semantics.
+
+        This method uses position-aware action semantics, distinguishing between
+        entering, adding, holding, and reversing positions.
+
+        Args:
+            df: OHLCV DataFrame with close, high, low, volume columns
+
+        Returns:
+            NativeBacktestResult with position-aware transition history
+        """
+        self.strategy.reset_position_state()
+
+        signal_history = []
+        transition_history = []
+        first_signal = None
+        last_signal = None
+
+        for i in range(self.min_bars, len(df)):
+            df_slice = df.iloc[: i + 1]
+            action = self.strategy.evaluate_df_position_aware(
+                df_slice,
+                bar_index=i,
+                is_fresh_actionable=True,
+            )
+
+            if action is not None:
+                signal_dict = {
+                    "action": action.raw_action,
+                    "signal": action.signal.value if action.signal else None,
+                    "reason": action.reason,
+                    "price": action.price,
+                    "timestamp": action.timestamp,
+                    "bar_index": i,
+                }
+                signal_history.append(signal_dict)
+
+                if first_signal is None:
+                    first_signal = signal_dict
+                last_signal = signal_dict
+
+                transition_dict = {
+                    "action": action.position_action.value,
+                    "effective_side": action.effective_side,
+                    "entry_count": action.entry_count,
+                    "bar_index": i,
+                }
+                transition_history.append(transition_dict)
+
+        signals_emitted = sum(
+            1 for s in signal_history if s["action"] in ("BUY", "SELL")
+        )
+
+        action_transitions = sum(
+            1 for t in transition_history if t["action"] not in ("HOLD",)
+        )
+
+        return NativeBacktestResult(
+            symbol=self.symbol,
+            timeframe=self.timeframe,
+            bars_processed=len(df),
+            signals_emitted=signals_emitted,
+            first_signal=first_signal,
+            last_signal=last_signal,
+            signal_history=signal_history,
+            signals_generated=len(signal_history),
+            action_transitions=action_transitions,
+            transition_history=transition_history,
+            last_effective_side=self.strategy.position_resolver.state.effective_side.value,
+            entry_count=self.strategy.position_resolver.state.entry_count,
         )

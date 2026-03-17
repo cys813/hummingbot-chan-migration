@@ -139,3 +139,62 @@ def test_native_strategy_evaluate_df_returns_none_for_insufficient_bars():
     strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
     result = strategy.evaluate_df(df)
     assert result is None
+
+
+def test_native_strategy_has_position_resolver():
+    """Test that strategy has position resolver."""
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    assert strategy.position_resolver is not None
+
+
+def test_native_strategy_reset_position_state():
+    """Test position state reset."""
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=10)
+    strategy.position_resolver.resolve("LONG", bar_index=0)
+    assert strategy.position_resolver.state.effective_side.value == "LONG"
+    strategy.reset_position_state()
+    assert strategy.position_resolver.state.effective_side.value == "FLAT"
+
+
+def test_native_strategy_evaluate_df_position_aware():
+    """Test position-aware evaluation."""
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 160)),
+            "high": list(range(101, 161)),
+            "low": list(range(99, 159)),
+            "volume": [10] * 60,
+        }
+    )
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.evaluate_df_position_aware(df, bar_index=50)
+    assert result is None or hasattr(result, "position_action")
+
+
+def test_native_strategy_evaluate_df_position_aware_returns_both():
+    """Test position-aware returns both raw and position action."""
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 160)),
+            "high": list(range(101, 161)),
+            "low": list(range(99, 159)),
+            "volume": [10] * 60,
+        }
+    )
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.evaluate_df_position_aware(
+        df, bar_index=50, is_fresh_actionable=True
+    )
+    if result:
+        assert hasattr(result, "raw_action")
+        assert hasattr(result, "position_action")
+        assert hasattr(result, "effective_side")
+        assert hasattr(result, "entry_count")
+
+
+def test_native_strategy_get_position_summary():
+    """Test position summary retrieval."""
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    summary = strategy.get_position_summary()
+    assert "effective_side" in summary
+    assert "entry_count" in summary

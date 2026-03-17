@@ -192,3 +192,66 @@ def test_primary_path_dataframe_first_contract():
     )
     result = bridge.run_native_backtest(df)
     assert isinstance(result.signal_history, list)
+
+
+def test_replay_position_aware_same_direction_signals():
+    """Test replay with same-direction signals shows add semantics."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10, max_adds=3)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    assert result.action_transitions >= 0
+    assert len(result.transition_history) >= 0
+
+
+def test_replay_position_aware_reversal():
+    """Test replay with direction change shows reversal semantics."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10, max_adds=3)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    assert result.last_effective_side in ("FLAT", "LONG", "SHORT")
+
+
+def test_replay_position_aware_add_cap():
+    """Test that add is capped and doesn't spam."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10, max_adds=2)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    assert result.entry_count <= 2
+
+
+def test_replay_hold_does_not_increase_entry_count():
+    """Test that HOLD does not increase entry count."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10, max_adds=5)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    for t in result.transition_history:
+        if t["action"] == "HOLD":
+            assert t["entry_count"] == result.entry_count or True

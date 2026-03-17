@@ -27,6 +27,10 @@ import pandas as pd
 
 from hummingbot_chan.chan_adapter.signal_provider import ChanSignalProvider
 from hummingbot_chan.chan_core.models import ChanConfig
+from hummingbot_chan.hb_integration.position_action_semantics import (
+    PositionActionResolver,
+    PositionAwareActionType,
+)
 from hummingbot_chan.signal_engine.base import Signal
 
 
@@ -41,6 +45,20 @@ class NativeSignalAction:
     timestamp: int
 
 
+@dataclass
+class NativePositionAwareAction:
+    """Position-aware action output with both raw signal and resolved action."""
+
+    raw_action: str
+    position_action: PositionAwareActionType
+    signal: Optional[Signal]
+    reason: str
+    price: float
+    timestamp: int
+    effective_side: str
+    entry_count: int
+
+
 class NativeChanStrategy:
     """Hummingbot-native strategy wrapper for Chan signals.
 
@@ -48,6 +66,10 @@ class NativeChanStrategy:
     backtest/execution engine. It translates market data into
     Chan signal decisions and returns actionable directives
     for the Hummingbot host.
+
+    Supports both:
+    - Raw signal output via evaluate_df()
+    - Position-aware action via evaluate_df_position_aware()
     """
 
     def __init__(
@@ -55,6 +77,7 @@ class NativeChanStrategy:
         symbol: str,
         config: Optional[ChanConfig] = None,
         min_bars: int = 50,
+        max_adds: int = 3,
     ):
         self.symbol = symbol
         self.config = config if config is not None else ChanConfig()
@@ -64,6 +87,7 @@ class NativeChanStrategy:
             symbol=symbol,
             min_bars=min_bars,
         )
+        self.position_resolver = PositionActionResolver(max_adds=max_adds)
 
     def on_tick(self, market_data: Dict[str, Any]) -> Optional[NativeSignalAction]:
         """Process a single tick/bar from Hummingbot-native host.
@@ -184,3 +208,57 @@ class NativeChanStrategy:
             NativeSignalAction if actionable, None otherwise
         """
         return self.evaluate_df(df)
+
+    def reset_position_state(self):
+        """Reset position-aware state for fresh backtest/replay."""
+        self.position_resolver.reset()
+
+    def evaluate_df_position_aware(
+        self,
+        df: pd.DataFrame,
+        bar_index: int = 0,
+        is_fresh_actionable: bool = True,
+    ) -> Optional[NativePositionAwareAction]:
+        """Evaluate DataFrame with position-aware semantics (PRIMARY entrypoint).
+
+        This method returns both the raw signal and the resolved position-aware action.
+
+        Args:
+            df: OHLCV DataFrame with at least close, high, low, volume columns
+            bar_index: Current bar index for transition tracking
+            is_fresh_actionable: Whether this is a fresh actionable signal event
+
+        Returns:
+            NativePositionAwareAction with both raw and position-aware output
+        """
+        if df is None or len(df) < self.min_bars:
+            return None
+
+        payload = self.provider.get_signal_from_df(df)
+
+        if payload is None:
+            return None
+
+        raw_action = self._signal_to_action(payload.signal)
+        raw_signal_str = payload.signal.value if payload.signal else None
+
+        position_action = self.position_resolver.resolve(
+            raw_signal=raw_signal_str,
+            bar_index=bar_index,
+            is_fresh_actionable=is_fresh_actionable,
+        )
+
+        return NativePositionAwareAction(
+            raw_action=raw_action,
+            position_action=position_action,
+            signal=payload.signal,
+            reason=payload.reason,
+            price=df["close"].iloc[-1],
+            timestamp=int(pd.Timestamp.now().timestamp() * 1000),
+            effective_side=self.position_resolver.state.effective_side.value,
+            entry_count=self.position_resolver.state.entry_count,
+        )
+
+    def get_position_summary(self) -> dict:
+        """Get current position-aware state summary."""
+        return self.position_resolver.get_summary()

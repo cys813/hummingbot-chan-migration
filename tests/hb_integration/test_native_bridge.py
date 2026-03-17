@@ -305,3 +305,47 @@ def test_run_native_backtest_with_insufficient_data():
     result = bridge.run_native_backtest(df)
     assert isinstance(result, NativeBacktestResult)
     assert result.bars_processed == 10
+
+
+def test_bridge_has_max_adds_parameter():
+    """Test that NativeBridge accepts max_adds parameter."""
+    bridge = NativeBridge(symbol="BTC-USDT", max_adds=5)
+    assert bridge.max_adds == 5
+    assert bridge.strategy.position_resolver.state.max_adds == 5
+
+
+def test_run_native_backtest_position_aware():
+    """Test position-aware backtest returns transition history."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10, max_adds=3)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    assert isinstance(result, NativeBacktestResult)
+    assert hasattr(result, "transition_history")
+    assert hasattr(result, "signals_generated")
+    assert hasattr(result, "action_transitions")
+    assert hasattr(result, "last_effective_side")
+    assert hasattr(result, "entry_count")
+
+
+def test_run_native_backtest_position_aware_has_transitions():
+    """Test that position-aware backtest records transitions."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10, max_adds=3)
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+    result = bridge.run_native_backtest_position_aware(df)
+    assert isinstance(result.transition_history, list)
+    assert isinstance(result.signals_generated, int)
+    assert isinstance(result.action_transitions, int)
