@@ -1,0 +1,94 @@
+import pandas as pd
+import pytest
+from hummingbot_chan.hb_integration.native_strategy import (
+    NativeChanStrategy,
+    NativeSignalAction,
+)
+from hummingbot_chan.signal_engine.base import Signal
+
+
+def test_native_strategy_stores_symbol():
+    strategy = NativeChanStrategy(symbol="BTC-USDT")
+    assert strategy.symbol == "BTC-USDT"
+
+
+def test_native_strategy_stores_config():
+    from hummingbot_chan.chan_core.models import ChanConfig
+
+    config = ChanConfig(min_bars=30)
+    strategy = NativeChanStrategy(symbol="BTC-USDT", config=config)
+    assert strategy.config.min_bars == 30
+
+
+def test_native_strategy_has_provider():
+    strategy = NativeChanStrategy(symbol="BTC-USDT")
+    assert strategy.provider is not None
+
+
+def test_native_signal_action_dataclass():
+    action = NativeSignalAction(
+        action="BUY",
+        signal=Signal.LONG,
+        reason="Test signal",
+        price=50000.0,
+        timestamp=1234567890,
+    )
+    assert action.action == "BUY"
+    assert action.signal == Signal.LONG
+
+
+def test_native_strategy_on_tick_with_dict():
+    market_data = {
+        "close": list(range(100, 200)),
+        "high": list(range(100, 200)),
+        "low": list(range(100, 200)),
+        "volume": [10] * 100,
+    }
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.on_tick(market_data)
+    assert result is None or isinstance(result, NativeSignalAction)
+
+
+def test_native_strategy_on_candle_alias():
+    candle_data = {
+        "close": list(range(100, 200)),
+        "high": list(range(100, 200)),
+        "low": list(range(100, 200)),
+        "volume": [10] * 100,
+    }
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.on_candle(candle_data)
+    assert result is None or isinstance(result, NativeSignalAction)
+
+
+def test_native_strategy_evaluate_df():
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 200)),
+            "high": list(range(100, 200)),
+            "low": list(range(100, 200)),
+            "volume": [10] * 100,
+        }
+    )
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.evaluate_df(df)
+    assert result is None or isinstance(result, NativeSignalAction)
+
+
+def test_native_strategy_signal_to_action():
+    strategy = NativeChanStrategy(symbol="BTC-USDT")
+    assert strategy._signal_to_action(Signal.LONG) == "BUY"
+    assert strategy._signal_to_action(Signal.SHORT) == "SELL"
+    assert strategy._signal_to_action(Signal.HOLD) == "HOLD"
+
+
+def test_native_strategy_with_insufficient_data():
+    market_data = {
+        "close": [100, 101],
+        "high": [102, 103],
+        "low": [99, 100],
+        "volume": [10, 10],
+    }
+    strategy = NativeChanStrategy(symbol="BTC-USDT", min_bars=50)
+    result = strategy.on_tick(market_data)
+    assert result is None

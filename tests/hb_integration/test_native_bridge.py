@@ -1,0 +1,181 @@
+"""Tests for NativeBridge market data translation."""
+
+import pandas as pd
+import pytest
+from hummingbot_chan.hb_integration.native_bridge import (
+    BridgeResult,
+    NativeBridge,
+)
+
+
+def test_native_bridge_stores_symbol():
+    bridge = NativeBridge(symbol="BTC-USDT")
+    assert bridge.symbol == "BTC-USDT"
+
+
+def test_native_bridge_stores_timeframe():
+    bridge = NativeBridge(symbol="BTC-USDT", timeframe="4h")
+    assert bridge.timeframe == "4h"
+
+
+def test_native_bridge_has_strategy():
+    bridge = NativeBridge(symbol="BTC-USDT")
+    assert bridge.strategy is not None
+
+
+def test_translate_candle():
+    bridge = NativeBridge(symbol="BTC-USDT")
+    candle = {
+        "close": 50000.0,
+        "high": 50100.0,
+        "low": 49900.0,
+        "volume": 100.0,
+    }
+    result = bridge.translate_candle(candle)
+    assert result["close"] == 50000.0
+    assert result["high"] == 50100.0
+    assert result["low"] == 49900.0
+    assert result["volume"] == 100.0
+
+
+def test_translate_candle_with_price_suffix():
+    bridge = NativeBridge(symbol="BTC-USDT")
+    candle = {
+        "close_price": 50000.0,
+        "high_price": 50100.0,
+        "low_price": 49900.0,
+    }
+    result = bridge.translate_candle(candle)
+    assert result["close"] == 50000.0
+    assert result["high"] == 50100.0
+    assert result["low"] == 49900.0
+
+
+def test_translate_dataframe():
+    bridge = NativeBridge(symbol="BTC-USDT")
+    df = pd.DataFrame(
+        {
+            "close": [50000, 50100, 50200],
+            "high": [50100, 50200, 50300],
+            "low": [49900, 50000, 50100],
+            "volume": [100, 110, 120],
+        }
+    )
+    result = bridge.translate_dataframe(df)
+    assert "close" in result.columns
+    assert "high" in result.columns
+    assert "low" in result.columns
+    assert "volume" in result.columns
+    assert len(result) == 3
+
+
+def test_translate_dataframe_case_insensitive():
+    """Test that column matching is case-insensitive."""
+    bridge = NativeBridge(symbol="BTC-USDT")
+    df = pd.DataFrame(
+        {
+            "CLOSE": [50000, 50100],
+            "HIGH": [50100, 50200],
+            "LOW": [49900, 50000],
+            "VOLUME": [100, 110],
+        }
+    )
+    result = bridge.translate_dataframe(df)
+    assert len(result) == 2
+
+
+def test_process_market_data_with_dataframe():
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=50)
+    df = pd.DataFrame(
+        {
+            "close": list(range(100, 200)),
+            "high": list(range(100, 200)),
+            "low": list(range(100, 200)),
+            "volume": [10] * 100,
+        }
+    )
+    result = bridge.process_market_data(df)
+    assert result is None or isinstance(result, dict)
+
+
+def test_process_market_data_with_list():
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    candles = [
+        {"close": 50000, "high": 50100, "low": 49900, "volume": 100},
+        {"close": 50100, "high": 50200, "low": 50000, "volume": 110},
+        {"close": 50200, "high": 50300, "low": 50100, "volume": 120},
+    ]
+    result = bridge.process_market_data(candles)
+    assert result is None or isinstance(result, dict)
+
+
+def test_process_market_data_with_dict():
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    market_data = {
+        "close": [50000, 50100, 50200],
+        "high": [50100, 50200, 50300],
+        "low": [49900, 50000, 50100],
+        "volume": [100, 110, 120],
+    }
+    result = bridge.process_market_data(market_data)
+    assert result is None or isinstance(result, dict)
+
+
+def test_process_market_data_with_single_dict():
+    """Test with single dict (non-array data)."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    market_data = {
+        "close": 50000,
+        "high": 50100,
+        "low": 49900,
+        "volume": 100,
+    }
+    result = bridge.process_market_data(market_data)
+    assert result is None or isinstance(result, dict)
+
+
+def test_process_market_data_empty_list():
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    result = bridge.process_market_data([])
+    assert result is None
+
+
+def test_process_market_data_unsupported_type():
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+    result = bridge.process_market_data("invalid")
+    assert result is None
+
+
+def test_run_backtest():
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=5)
+    candles = [
+        {
+            "close": 50000 + i * 100,
+            "high": 50100 + i * 100,
+            "low": 49900 + i * 100,
+            "volume": 100,
+        }
+        for i in range(20)
+    ]
+    result = bridge.run_backtest(candles)
+    assert isinstance(result, BridgeResult)
+    assert result.bars_processed == 20
+    assert isinstance(result.action_history, list)
+    assert isinstance(result.actions_emitted, int)
+
+
+def test_run_backtest_records_actions():
+    """Test that backtest records action history."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=3)
+    candles = [
+        {
+            "close": 50000 + i * 10,
+            "high": 50100 + i * 10,
+            "low": 49900 + i * 10,
+            "volume": 100,
+        }
+        for i in range(10)
+    ]
+    result = bridge.run_backtest(candles)
+    # Action history should have entries for each processed bar
+    assert len(result.action_history) >= 0

@@ -1,4 +1,11 @@
-"""Backtest adapter for Hummingbot-style replay"""
+"""Backtest adapter for Hummingbot-style replay.
+
+.. deprecated::
+    This module is TRANSITIONAL. The new primary path uses:
+    - `native_bridge.NativeBridge.run_backtest()` - Native backtest flow
+
+    This file is kept for backward compatibility only.
+"""
 
 from dataclasses import dataclass, field
 from typing import Iterator, List, Optional

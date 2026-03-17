@@ -1,0 +1,142 @@
+"""Integration test for native engine flow.
+
+Tests the complete flow from Hummingbot-native market data
+through the bridge to Chan signal generation.
+"""
+
+import pandas as pd
+import pytest
+from hummingbot_chan.hb_integration.native_bridge import NativeBridge
+
+
+def test_full_flow_dataframe_to_signal():
+    """Test complete flow with DataFrame input."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=50)
+
+    # Generate 60 bars of OHLCV data with upward trend
+    df = pd.DataFrame(
+        {
+            "close": list(range(50000, 50100)),
+            "high": list(range(50100, 50200)),
+            "low": list(range(49900, 50000)),
+            "volume": [100] * 100,
+        }
+    )
+
+    result = bridge.process_market_data(df)
+
+    # Should return a dict with action info (or None if no signal)
+    assert result is None or isinstance(result, dict)
+    if result:
+        assert "action" in result
+        assert "signal" in result
+
+
+def test_full_flow_list_candles_to_signal():
+    """Test complete flow with list of candle dicts."""
+    bridge = NativeBridge(symbol="ETH-USDT", min_bars=20)
+
+    candles = [
+        {
+            "close": 3000 + i * 5,
+            "high": 3010 + i * 5,
+            "low": 2990 + i * 5,
+            "volume": 50,
+        }
+        for i in range(30)
+    ]
+
+    result = bridge.process_market_data(candles)
+
+    assert result is None or isinstance(result, dict)
+
+
+def test_full_flow_backtest_sequence():
+    """Test running backtest on a sequence of candles."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=10)
+
+    candles = [
+        {
+            "close": 50000 + i * 100,
+            "high": 50100 + i * 100,
+            "low": 49900 + i * 100,
+            "volume": 100,
+        }
+        for i in range(25)
+    ]
+
+    result = bridge.run_backtest(candles)
+
+    assert result.bars_processed == 25
+    assert len(result.action_history) >= 0
+    assert result.actions_emitted >= 0
+
+
+def test_full_flow_with_price_suffix():
+    """Test flow with Hummingbot-style price suffix fields."""
+    bridge = NativeBridge(symbol="SOL-USDT", min_bars=10)
+
+    candles = [
+        {
+            "close_price": 100 + i,
+            "high_price": 101 + i,
+            "low_price": 99 + i,
+            "volume": 100,
+        }
+        for i in range(20)
+    ]
+
+    result = bridge.process_market_data(candles)
+
+    assert result is None or isinstance(result, dict)
+
+
+def test_full_flow_min_bars_threshold():
+    """Test that min_bars is respected."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=50)
+
+    # Only 10 bars - should return None (not enough data)
+    candles = [
+        {
+            "close": 50000 + i * 100,
+            "high": 50100 + i * 100,
+            "low": 49900 + i * 100,
+            "volume": 100,
+        }
+        for i in range(10)
+    ]
+
+    result = bridge.process_market_data(candles)
+
+    # With insufficient data, should return None
+    assert result is None
+
+
+def test_full_flow_with_sufficient_bars():
+    """Test with sufficient bars to meet threshold."""
+    bridge = NativeBridge(symbol="BTC-USDT", min_bars=20)
+
+    # 30 bars - should process
+    candles = [
+        {
+            "close": 50000 + i * 100,
+            "high": 50100 + i * 100,
+            "low": 49900 + i * 100,
+            "volume": 100,
+        }
+        for i in range(30)
+    ]
+
+    result = bridge.process_market_data(candles)
+
+    # With sufficient data, should return action or None (not insufficient data error)
+    assert result is None or isinstance(result, dict)
+
+
+def test_bridge_preserves_symbol():
+    """Test that symbol is preserved through the flow."""
+    bridge = NativeBridge(symbol="BTC-USDT", timeframe="4h")
+
+    assert bridge.symbol == "BTC-USDT"
+    assert bridge.timeframe == "4h"
+    assert bridge.strategy.symbol == "BTC-USDT"

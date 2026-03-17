@@ -1,4 +1,12 @@
-"""Hummingbot-facing signal strategy wrapper"""
+"""Hummingbot-facing signal strategy wrapper.
+
+.. deprecated::
+    This module is TRANSITIONAL. The new primary path uses:
+    - `native_strategy.NativeChanStrategy` - Native Chan strategy wrapper
+    - `native_bridge.NativeBridge` - Market data translation
+
+    This file is kept for backward compatibility only.
+"""
 
 from dataclasses import dataclass
 from typing import Optional
