@@ -21,6 +21,7 @@ from hummingbot.strategy_v2.executors.position_executor.data_types import (
     TripleBarrierConfig,
 )
 from hummingbot.strategy_v2.models.executor_actions import ExecutorAction
+from hummingbot.core.data_type.common import PriceType, TradeType
 
 
 class MockMarketDataProvider:
@@ -108,18 +109,21 @@ class ChanController(DirectionalTradingControllerBase):
             config.candles_config = self.get_candles_config()
 
     async def update_processed_data(self):
-        """Update processed data based on current market state.
-
-        This is the key method called by BacktestingEngineBase during
-        backtesting. It pulls market data, runs it through the Chan
-        signal pipeline, and updates processed_data with signal/features.
-        """
-        candles = self.market_data_provider.candles_data
+        if hasattr(self.market_data_provider, "candles_data"):
+            candles = self.market_data_provider.candles_data
+        elif hasattr(self.market_data_provider, "get_candles_df"):
+            candles = self.market_data_provider.get_candles_df(
+                connector_name=self.config.connector_name,
+                trading_pair=self.config.trading_pair,
+                interval=self.config.candle_interval,
+                max_records=self.config.min_bars * 2,
+            )
+        else:
+            candles = None
 
         if candles is None or len(candles) < self.config.min_bars:
             self.processed_data = {
                 "signal": 0,
-                "features": pd.DataFrame(),
                 "position_action": "HOLD",
                 "effective_side": self.position_resolver.state.effective_side.value,
                 "entry_count": self.position_resolver.state.entry_count,
@@ -131,7 +135,6 @@ class ChanController(DirectionalTradingControllerBase):
         if payload is None:
             self.processed_data = {
                 "signal": 0,
-                "features": pd.DataFrame(),
                 "position_action": "HOLD",
                 "effective_side": self.position_resolver.state.effective_side.value,
                 "entry_count": self.position_resolver.state.entry_count,
@@ -155,7 +158,6 @@ class ChanController(DirectionalTradingControllerBase):
 
         self.processed_data = {
             "signal": signal_value,
-            "features": pd.DataFrame(),
             "position_action": position_action.value,
             "effective_side": self.position_resolver.state.effective_side.value,
             "entry_count": self.position_resolver.state.entry_count,
@@ -167,7 +169,7 @@ class ChanController(DirectionalTradingControllerBase):
         Returns a list of executor actions compatible with strategy_v2 expectations.
         """
         from hummingbot.strategy_v2.models.executor_actions import CreateExecutorAction
-        from hummingbot.core.data_type.common import TradeType
+        from hummingbot.core.data_type.common import PriceType, TradeType
 
         actions = []
 
@@ -183,6 +185,7 @@ class ChanController(DirectionalTradingControllerBase):
                         price=self.market_data_provider.get_price_by_type(
                             self.config.connector_name,
                             self.config.trading_pair,
+                            PriceType.MidPrice,
                         ),
                         amount=self._get_executor_amount(),
                     ),
@@ -197,6 +200,7 @@ class ChanController(DirectionalTradingControllerBase):
                         price=self.market_data_provider.get_price_by_type(
                             self.config.connector_name,
                             self.config.trading_pair,
+                            PriceType.MidPrice,
                         ),
                         amount=self._get_executor_amount(),
                     ),
@@ -206,12 +210,12 @@ class ChanController(DirectionalTradingControllerBase):
         return actions
 
     def _get_executor_amount(self) -> "Decimal":
-        """Calculate executor amount based on config."""
         from decimal import Decimal
 
         price = self.market_data_provider.get_price_by_type(
             self.config.connector_name,
             self.config.trading_pair,
+            PriceType.MidPrice,
         )
         return (
             self.config.total_amount_quote
