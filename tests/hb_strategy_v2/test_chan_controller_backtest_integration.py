@@ -169,3 +169,35 @@ def test_controller_candles_config_for_backtesting():
     assert config.trading_pair == "BTC-USDT"
     assert config.connector == "binance_perpetual"
     assert config.interval == "1h"
+
+
+def test_controller_processed_features_include_signal_and_position_action_history():
+    """Controller should publish per-bar signal history for backtesting merge_asof flow."""
+    candles = pd.DataFrame(
+        {
+            "timestamp": list(range(200)),
+            "close": list(range(50000, 50200)),
+            "high": list(range(50100, 50300)),
+            "low": list(range(49900, 50100)),
+            "volume": [100] * 200,
+        }
+    )
+    provider = MockMarketDataProvider(candles_data=candles)
+    cfg = ChanControllerConfig(
+        trading_pair="BTC-USDT",
+        min_bars=50,
+        max_adds=3,
+        min_bars_between_adds=3,
+    )
+    controller = ChanController(config=cfg, market_data_provider=provider)
+    import asyncio
+
+    asyncio.run(controller.update_processed_data())
+
+    features = controller.processed_data.get("features")
+    assert features is not None
+    assert not features.empty
+    assert "timestamp" in features.columns
+    assert "signal" in features.columns
+    assert "position_action" in features.columns
+    assert len(features) == len(candles)

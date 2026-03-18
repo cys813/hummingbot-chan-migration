@@ -127,40 +127,19 @@ class ChanController(DirectionalTradingControllerBase):
                 "position_action": "HOLD",
                 "effective_side": self.position_resolver.state.effective_side.value,
                 "entry_count": self.position_resolver.state.entry_count,
+                "features": pd.DataFrame(),
             }
             return
 
-        payload = self.signal_provider.get_signal_from_df(candles)
-
-        if payload is None:
-            self.processed_data = {
-                "signal": 0,
-                "position_action": "HOLD",
-                "effective_side": self.position_resolver.state.effective_side.value,
-                "entry_count": self.position_resolver.state.entry_count,
-            }
-            return
-
-        raw_signal = payload.signal.value if payload.signal else None
-
-        position_action = self.position_resolver.resolve(
-            raw_signal=raw_signal,
-            bar_index=len(candles) - 1,
-            is_fresh_actionable=True,
-        )
-
-        signal_value = 0
-        if payload.signal and hasattr(payload.signal, "value"):
-            if payload.signal.value == "LONG":
-                signal_value = 1
-            elif payload.signal.value == "SHORT":
-                signal_value = -1
+        features = self._build_features(candles)
+        latest = features.iloc[-1]
 
         self.processed_data = {
-            "signal": signal_value,
-            "position_action": position_action.value,
-            "effective_side": self.position_resolver.state.effective_side.value,
-            "entry_count": self.position_resolver.state.entry_count,
+            "signal": int(latest["signal"]),
+            "position_action": latest["position_action"],
+            "effective_side": latest["effective_side"],
+            "entry_count": int(latest["entry_count"]),
+            "features": features,
         }
 
     def determine_executor_actions(self) -> List[ExecutorAction]:
@@ -173,8 +152,13 @@ class ChanController(DirectionalTradingControllerBase):
 
         actions = []
 
-        # Get position_action from processed_data (set by update_processed_data)
         position_action = self.processed_data.get("position_action", "HOLD")
+        if position_action == "HOLD":
+            signal = int(self.processed_data.get("signal", 0) or 0)
+            if signal > 0:
+                position_action = "ENTER_LONG"
+            elif signal < 0:
+                position_action = "ENTER_SHORT"
 
         if position_action in ("ENTER_LONG", "ADD_LONG"):
             actions.append(
@@ -208,6 +192,48 @@ class ChanController(DirectionalTradingControllerBase):
             )
 
         return actions
+
+    def _build_features(self, candles: pd.DataFrame) -> pd.DataFrame:
+        features = candles.copy().reset_index(drop=True)
+        if "timestamp" not in features.columns:
+            features["timestamp"] = range(len(features))
+
+        self.position_resolver.reset()
+        signal_values = []
+        position_actions = []
+        effective_sides = []
+        entry_counts = []
+
+        for idx in range(len(features)):
+            window = features.iloc[: idx + 1]
+            signal_value = 0
+            position_action_value = "HOLD"
+
+            if len(window) >= self.config.min_bars:
+                payload = self.signal_provider.get_signal_from_df(window)
+                raw_signal = payload.signal.value if payload and payload.signal else None
+                if raw_signal == "LONG":
+                    signal_value = 1
+                elif raw_signal == "SHORT":
+                    signal_value = -1
+
+                resolved_action = self.position_resolver.resolve(
+                    raw_signal=raw_signal,
+                    bar_index=idx,
+                    is_fresh_actionable=signal_value != 0,
+                )
+                position_action_value = resolved_action.value
+
+            signal_values.append(signal_value)
+            position_actions.append(position_action_value)
+            effective_sides.append(self.position_resolver.state.effective_side.value)
+            entry_counts.append(self.position_resolver.state.entry_count)
+
+        features["signal"] = signal_values
+        features["position_action"] = position_actions
+        features["effective_side"] = effective_sides
+        features["entry_count"] = entry_counts
+        return features[["timestamp", "signal", "position_action", "effective_side", "entry_count"]]
 
     def _get_executor_amount(self) -> "Decimal":
         from decimal import Decimal
