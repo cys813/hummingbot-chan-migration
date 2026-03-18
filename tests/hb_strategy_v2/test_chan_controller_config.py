@@ -111,6 +111,13 @@ def test_config_has_chan_specific_fields():
     assert cfg.min_bars_between_adds == 5
 
 
+def test_config_has_candles_config():
+    """Test that config has candles_config field required by BacktestingEngineBase."""
+    cfg = ChanControllerConfig()
+    assert hasattr(cfg, "candles_config")
+    assert isinstance(cfg.candles_config, list)
+
+
 def test_config_is_pydantic_model():
     """Test that config is a Pydantic model."""
     from pydantic import BaseModel

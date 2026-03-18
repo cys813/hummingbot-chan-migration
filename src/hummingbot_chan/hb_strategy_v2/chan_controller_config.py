@@ -1,10 +1,11 @@
 """Chan controller config for strategy_v2 integration."""
 
 from decimal import Decimal
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import Field, field_validator
 
+from hummingbot.data_feed.candles_feed.data_types import CandlesConfig
 from hummingbot.strategy_v2.controllers.directional_trading_controller_base import (
     DirectionalTradingControllerConfigBase,
 )
@@ -26,6 +27,12 @@ class ChanControllerConfig(DirectionalTradingControllerConfigBase):
     # Override trading_pair default to match legacy expectation
     trading_pair: str = Field(default="BTC-USDT")
     connector_name: str = Field(default="binance_perpetual")
+
+    # Candles config - required by BacktestingEngineBase
+    candles_config: List[CandlesConfig] = Field(
+        default_factory=list,
+        description="List of candles configurations for data feed",
+    )
 
     # Chan-specific parameters (not in native base)
     candle_interval: str = Field(
@@ -56,9 +63,11 @@ class ChanControllerConfig(DirectionalTradingControllerConfigBase):
             data["id"] = generate_unique_id()
         super().__init__(**data)
 
-    @property
     def get_controller_class(self):
-        """Return the controller class for this config."""
+        """Return the controller class for this config.
+
+        This method is called by BacktestingEngineBase to get the controller class.
+        """
         from hummingbot_chan.hb_strategy_v2.chan_controller import ChanController
 
         return ChanController

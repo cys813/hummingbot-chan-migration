@@ -107,7 +107,7 @@ def test_controller_config_for_backtesting():
 def test_config_get_controller_class_resolves():
     """Test that config.get_controller_class() resolves to ChanController."""
     cfg = ChanControllerConfig()
-    controller_class = cfg.get_controller_class
+    controller_class = cfg.get_controller_class()
     assert controller_class is not None
     assert controller_class.__name__ == "ChanController"
 

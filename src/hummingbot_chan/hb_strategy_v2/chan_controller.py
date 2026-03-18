@@ -102,6 +102,11 @@ class ChanController(DirectionalTradingControllerBase):
             min_bars_between_adds=config.min_bars_between_adds,
         )
 
+        # Populate config.candles_config for BacktestingEngineBase compatibility
+        # This is required by backtesting_engine_base.py line 117
+        if not config.candles_config:
+            config.candles_config = self.get_candles_config()
+
     async def update_processed_data(self):
         """Update processed data based on current market state.
 
