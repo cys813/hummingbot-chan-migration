@@ -147,7 +147,10 @@ class ChanController(DirectionalTradingControllerBase):
 
         Returns a list of executor actions compatible with strategy_v2 expectations.
         """
-        from hummingbot.strategy_v2.models.executor_actions import CreateExecutorAction
+        from hummingbot.strategy_v2.models.executor_actions import (
+            CreateExecutorAction,
+            StopExecutorAction,
+        )
         from hummingbot.core.data_type.common import PriceType, TradeType
 
         actions = []
@@ -159,6 +162,18 @@ class ChanController(DirectionalTradingControllerBase):
                 position_action = "ENTER_LONG"
             elif signal < 0:
                 position_action = "ENTER_SHORT"
+
+        if position_action in ("REVERSE_TO_SHORT", "REVERSE_TO_LONG"):
+            for executor in self.executors_info:
+                if getattr(executor, "is_active", False):
+                    actions.append(
+                        StopExecutorAction(
+                            controller_id=self.config.id,
+                            executor_id=executor.id,
+                            keep_position=False,
+                        )
+                    )
+            return actions
 
         if position_action in ("ENTER_LONG", "ADD_LONG"):
             actions.append(

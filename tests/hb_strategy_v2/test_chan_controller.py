@@ -102,12 +102,20 @@ def test_determine_executor_actions_hold():
 def test_determine_executor_actions_reverse_is_close_only():
     cfg = ChanControllerConfig(trading_pair="BTC-USDT")
     controller = ChanController(config=cfg)
+    controller.executors_info = [
+        type("ExecutorInfoStub", (), {"id": "exec-1", "is_active": True})(),
+        type("ExecutorInfoStub", (), {"id": "exec-2", "is_active": False})(),
+    ]
     controller.processed_data = {
         "signal": -1,
         "position_action": "REVERSE_TO_SHORT",
     }
     actions = controller.determine_executor_actions()
-    assert len(actions) == 0
+    from hummingbot.strategy_v2.models.executor_actions import StopExecutorAction
+
+    assert len(actions) == 1
+    assert isinstance(actions[0], StopExecutorAction)
+    assert actions[0].executor_id == "exec-1"
 
 
 def test_get_status():
