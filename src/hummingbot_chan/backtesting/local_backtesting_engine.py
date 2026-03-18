@@ -39,6 +39,10 @@ def _ensure_epoch_index_fixed(
     df.sort_index(inplace=True)
     df.index = df.index.astype(float)
     df.index.name = index_name
+
+    if timestamp_column in df.columns:
+        df[timestamp_column] = df[timestamp_column].astype(float)
+
     return df
 
 
