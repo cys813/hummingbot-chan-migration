@@ -99,6 +99,17 @@ def test_determine_executor_actions_hold():
     assert len(actions) == 0
 
 
+def test_determine_executor_actions_reverse_is_close_only():
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    controller.processed_data = {
+        "signal": -1,
+        "position_action": "REVERSE_TO_SHORT",
+    }
+    actions = controller.determine_executor_actions()
+    assert len(actions) == 0
+
+
 def test_get_status():
     cfg = ChanControllerConfig(
         controller_name="test_controller",

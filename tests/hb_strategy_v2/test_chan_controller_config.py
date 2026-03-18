@@ -124,3 +124,11 @@ def test_config_is_pydantic_model():
 
     cfg = ChanControllerConfig()
     assert isinstance(cfg, BaseModel)
+
+
+def test_config_uses_chan_calibrated_default_barriers():
+    """Chan controller should use calibrated defaults instead of generic directional defaults."""
+    cfg = ChanControllerConfig()
+    assert cfg.time_limit == 3600
+    assert str(cfg.take_profit) == "0.05"
+    assert str(cfg.stop_loss) == "0.05"

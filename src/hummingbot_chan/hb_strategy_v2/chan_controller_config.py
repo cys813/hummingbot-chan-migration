@@ -34,6 +34,11 @@ class ChanControllerConfig(DirectionalTradingControllerConfigBase):
         description="List of candles configurations for data feed",
     )
 
+    # Chan-calibrated directional defaults
+    stop_loss: Optional[Decimal] = Field(default=Decimal("0.05"), gt=0)
+    take_profit: Optional[Decimal] = Field(default=Decimal("0.05"), gt=0)
+    time_limit: Optional[int] = Field(default=3600, gt=0)
+
     # Chan-specific parameters (not in native base)
     candle_interval: str = Field(
         default="1h",
