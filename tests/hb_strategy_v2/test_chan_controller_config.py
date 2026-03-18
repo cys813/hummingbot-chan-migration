@@ -21,7 +21,7 @@ def test_chan_controller_config_defaults():
     assert cfg.controller_type == "directional_trading"
     assert cfg.connector_name == "binance_perpetual"
     assert cfg.trading_pair == "BTC-USDT"
-    assert cfg.candle_interval == "1h"
+    assert cfg.candle_interval == "15m"
     assert cfg.min_bars == 50
     assert cfg.max_adds == 3
     assert cfg.min_bars_between_adds == 3

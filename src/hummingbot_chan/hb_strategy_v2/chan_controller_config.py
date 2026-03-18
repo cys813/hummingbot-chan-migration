@@ -41,7 +41,7 @@ class ChanControllerConfig(DirectionalTradingControllerConfigBase):
 
     # Chan-specific parameters (not in native base)
     candle_interval: str = Field(
-        default="1h",
+        default="15m",
         description="Candle interval for Chan signal computation",
     )
     min_bars: int = Field(
