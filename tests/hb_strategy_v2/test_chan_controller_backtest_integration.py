@@ -151,6 +151,42 @@ def test_controller_update_and_determine_actions_flow():
     assert isinstance(actions, list)
 
 
+def test_controller_does_not_create_executors_on_every_bar_when_cooldown_blocks_repeat_entries():
+    """Regression test: repeated actionable bars should not bypass cooldown/max executor gating."""
+    candles = pd.DataFrame(
+        {
+            "close": list(range(50000, 50350)),
+            "high": list(range(50100, 50450)),
+            "low": list(range(49900, 50250)),
+            "volume": [100] * 350,
+        }
+    )
+    provider = MockMarketDataProvider(candles_data=candles)
+    cfg = ChanControllerConfig(
+        trading_pair="BTC-USDT",
+        min_bars=50,
+        max_executors_per_side=1,
+        cooldown_time=999999,
+    )
+    controller = ChanController(config=cfg, market_data_provider=provider)
+    import asyncio
+
+    asyncio.run(controller.update_processed_data())
+    first_actions = controller.determine_executor_actions()
+
+    # Simulate one active executor already exists on the same side
+    from types import SimpleNamespace
+
+    controller.executors_info = [
+        SimpleNamespace(is_active=True, side="BUY", timestamp=0, id="exec-1")
+    ]
+    second_actions = controller.determine_executor_actions()
+
+    assert isinstance(first_actions, list)
+    assert isinstance(second_actions, list)
+    assert len(second_actions) == 0
+
+
 def test_controller_candles_config_for_backtesting():
     """Test that controller returns proper candles config for backtesting."""
     cfg = ChanControllerConfig(

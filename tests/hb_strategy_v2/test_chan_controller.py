@@ -88,6 +88,27 @@ def test_determine_executor_actions():
     assert isinstance(actions[0], CreateExecutorAction)
 
 
+def test_determine_executor_actions_repeat_same_signal_is_gated_on_same_bar():
+    """Repeated ENTER on the same bar should be gated to prevent executor explosion."""
+    cfg = ChanControllerConfig(trading_pair="BTC-USDT")
+    controller = ChanController(config=cfg)
+    controller.processed_data = {
+        "signal": 1,
+        "position_action": "ENTER_LONG",
+    }
+    first_actions = controller.determine_executor_actions()
+    controller.processed_data = {
+        "signal": 1,
+        "position_action": "ENTER_LONG",
+    }
+    second_actions = controller.determine_executor_actions()
+    from hummingbot.strategy_v2.models.executor_actions import CreateExecutorAction
+
+    assert len(first_actions) > 0
+    assert len(second_actions) == 0
+    assert isinstance(first_actions[0], CreateExecutorAction)
+
+
 def test_determine_executor_actions_hold():
     cfg = ChanControllerConfig(trading_pair="BTC-USDT")
     controller = ChanController(config=cfg)
@@ -99,7 +120,7 @@ def test_determine_executor_actions_hold():
     assert len(actions) == 0
 
 
-def test_determine_executor_actions_reverse_is_close_only():
+def test_determine_executor_actions_reverse_stops_active_and_creates_new_executor():
     cfg = ChanControllerConfig(trading_pair="BTC-USDT")
     controller = ChanController(config=cfg)
     controller.executors_info = [
@@ -111,11 +132,12 @@ def test_determine_executor_actions_reverse_is_close_only():
         "position_action": "REVERSE_TO_SHORT",
     }
     actions = controller.determine_executor_actions()
-    from hummingbot.strategy_v2.models.executor_actions import StopExecutorAction
+    from hummingbot.strategy_v2.models.executor_actions import StopExecutorAction, CreateExecutorAction
 
-    assert len(actions) == 1
+    assert len(actions) == 2
     assert isinstance(actions[0], StopExecutorAction)
     assert actions[0].executor_id == "exec-1"
+    assert isinstance(actions[1], CreateExecutorAction)
 
 
 def test_get_status():

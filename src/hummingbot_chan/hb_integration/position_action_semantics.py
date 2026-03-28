@@ -165,6 +165,9 @@ class PositionActionResolver:
                 action = PositionAwareActionType.REVERSE_TO_SHORT
                 self.state.effective_side = EffectiveSide.SHORT
                 self.state.entry_count = 1
+                # Clear add tracking for the new direction
+                self.state.last_add_bar_index = None
+                self.state.last_add_direction = None
             else:
                 action = PositionAwareActionType.HOLD
 
@@ -181,6 +184,9 @@ class PositionActionResolver:
                 action = PositionAwareActionType.REVERSE_TO_LONG
                 self.state.effective_side = EffectiveSide.LONG
                 self.state.entry_count = 1
+                # Clear add tracking for the new direction
+                self.state.last_add_bar_index = None
+                self.state.last_add_direction = None
             else:
                 action = PositionAwareActionType.HOLD
         else:

@@ -1,14 +1,16 @@
 """Chan controller for strategy_v2 integration."""
 
 import asyncio
+import time
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 from hummingbot.data_feed.market_data_provider import MarketDataProvider
 
 from hummingbot_chan.chan_adapter.signal_provider import ChanSignalProvider
 from hummingbot_chan.chan_core.models import ChanConfig
+from hummingbot_chan.execution.guard import ExecutionGuard, GuardConfig
 from hummingbot_chan.hb_integration.position_action_semantics import (
     PositionActionResolver,
 )
@@ -102,6 +104,12 @@ class ChanController(DirectionalTradingControllerBase):
             max_adds=config.max_adds,
             min_bars_between_adds=config.min_bars_between_adds,
         )
+        # Pass market data provider's time function for backtesting compatibility
+        get_time = getattr(market_data_provider, "time", lambda: time.time())
+        self.execution_guard = ExecutionGuard(GuardConfig(min_action_interval_seconds=1), get_time_func=get_time)
+        self._last_created_bar_index: Optional[int] = None
+        self._last_created_action_key: Optional[str] = None
+        self._last_created_timestamp: Optional[float] = None
 
         # Populate config.candles_config for BacktestingEngineBase compatibility
         # This is required by backtesting_engine_base.py line 117
@@ -156,13 +164,16 @@ class ChanController(DirectionalTradingControllerBase):
         actions = []
 
         position_action = self.processed_data.get("position_action", "HOLD")
+        signal = int(self.processed_data.get("signal", 0) or 0)
         if position_action == "HOLD":
-            signal = int(self.processed_data.get("signal", 0) or 0)
             if signal > 0:
                 position_action = "ENTER_LONG"
             elif signal < 0:
                 position_action = "ENTER_SHORT"
 
+        bar_index = self._extract_bar_index()
+
+        # 1. REVERSE: stop all active executors, then create reverse position
         if position_action in ("REVERSE_TO_SHORT", "REVERSE_TO_LONG"):
             for executor in self.executors_info:
                 if getattr(executor, "is_active", False):
@@ -173,39 +184,94 @@ class ChanController(DirectionalTradingControllerBase):
                             keep_position=False,
                         )
                     )
+            can_create, reason_or_key = self._can_create_executor(
+                position_action=position_action,
+                signal=signal,
+                bar_index=bar_index,
+            )
+            if can_create:
+                trade_type = TradeType.BUY if "LONG" in position_action else TradeType.SELL
+                actions.append(
+                    CreateExecutorAction(
+                        controller_id=self.config.id,
+                        executor_config=self.get_executor_config(
+                            trade_type=trade_type,
+                            price=self.market_data_provider.get_price_by_type(
+                                self.config.connector_name,
+                                self.config.trading_pair,
+                                PriceType.MidPrice,
+                            ),
+                            amount=self._get_executor_amount(),
+                        ),
+                    )
+                )
+                self._record_action_metadata(bar_index, reason_or_key)
             return actions
 
-        if position_action in ("ENTER_LONG", "ADD_LONG"):
-            actions.append(
-                CreateExecutorAction(
-                    controller_id=self.config.id,
-                    executor_config=self.get_executor_config(
-                        trade_type=TradeType.BUY,
-                        price=self.market_data_provider.get_price_by_type(
-                            self.config.connector_name,
-                            self.config.trading_pair,
-                            PriceType.MidPrice,
-                        ),
-                        amount=self._get_executor_amount(),
-                    ),
-                )
+        # 2. ADD: create add executor (does not check for existing same-side active executors)
+        if position_action in ("ADD_LONG", "ADD_SHORT"):
+            can_create, reason_or_key = self._can_create_executor(
+                position_action=position_action,
+                signal=signal,
+                bar_index=bar_index,
             )
-        elif position_action in ("ENTER_SHORT", "ADD_SHORT"):
-            actions.append(
-                CreateExecutorAction(
-                    controller_id=self.config.id,
-                    executor_config=self.get_executor_config(
-                        trade_type=TradeType.SELL,
-                        price=self.market_data_provider.get_price_by_type(
-                            self.config.connector_name,
-                            self.config.trading_pair,
-                            PriceType.MidPrice,
+            if can_create:
+                trade_type = TradeType.BUY if position_action == "ADD_LONG" else TradeType.SELL
+                actions.append(
+                    CreateExecutorAction(
+                        controller_id=self.config.id,
+                        executor_config=self.get_executor_config(
+                            trade_type=trade_type,
+                            price=self.market_data_provider.get_price_by_type(
+                                self.config.connector_name,
+                                self.config.trading_pair,
+                                PriceType.MidPrice,
+                            ),
+                            amount=self._get_executor_amount(),
                         ),
-                        amount=self._get_executor_amount(),
-                    ),
+                    )
                 )
-            )
+                self._record_action_metadata(bar_index, reason_or_key)
+            return actions
 
+        # 3. ENTER: open new position (checks for existing same-side active executors)
+        if position_action in ("ENTER_LONG", "ENTER_SHORT"):
+            bar_index = self._extract_bar_index()
+            can_create, reason_or_key = self._can_create_executor(
+                position_action=position_action,
+                signal=signal,
+                bar_index=bar_index,
+            )
+            if not can_create:
+                return actions
+
+            existing_active = self._get_active_executors()
+            if existing_active:
+                same_side = self._count_active_same_side(position_action, existing_active)
+                max_per_side = int(getattr(self.config, "max_executors_per_side", 1) or 1)
+                if same_side >= max_per_side:
+                    return actions
+                if same_side > 0:
+                    return actions
+
+            actions.append(
+                CreateExecutorAction(
+                    controller_id=self.config.id,
+                    executor_config=self.get_executor_config(
+                        trade_type=TradeType.BUY if position_action == "ENTER_LONG" else TradeType.SELL,
+                        price=self.market_data_provider.get_price_by_type(
+                            self.config.connector_name,
+                            self.config.trading_pair,
+                            PriceType.MidPrice,
+                        ),
+                        amount=self._get_executor_amount(),
+                    ),
+                )
+            )
+            self._record_action_metadata(bar_index, reason_or_key)
+            return actions
+
+        # 4. Other cases (pure HOLD): no action
         return actions
 
     def _build_features(self, candles: pd.DataFrame) -> pd.DataFrame:
@@ -263,6 +329,80 @@ class ChanController(DirectionalTradingControllerBase):
             / price
             / Decimal(str(self.config.max_executors_per_side))
         )
+
+    def _extract_bar_index(self) -> Optional[int]:
+        features = self.processed_data.get("features")
+        if isinstance(features, pd.DataFrame) and not features.empty:
+            last_row = features.iloc[-1]
+            bar_index = last_row.get("bar_index")
+            if bar_index is None:
+                timestamp = last_row.get("timestamp")
+                if isinstance(timestamp, (int, float)):
+                    return int(timestamp)
+                return None
+            try:
+                return int(bar_index)
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    def _get_active_executors(self) -> List[Any]:
+        return [executor for executor in self.executors_info if getattr(executor, "is_active", False)]
+
+    def _count_active_same_side(self, position_action: str, active_executors: List[Any]) -> int:
+        if position_action == "ENTER_LONG":
+            return sum(
+                1
+                for executor in active_executors
+                if getattr(executor, "side", None) in (TradeType.BUY, "BUY", "LONG")
+            )
+        if position_action == "ENTER_SHORT":
+            return sum(
+                1
+                for executor in active_executors
+                if getattr(executor, "side", None) in (TradeType.SELL, "SELL", "SHORT")
+            )
+        return 0
+
+    def _record_action_metadata(self, bar_index: Optional[int], action_key: str):
+        """记录创建执行器的元数据，用于去重"""
+        self._last_created_action_key = action_key
+        self._last_created_bar_index = bar_index
+        self._last_created_timestamp = time.time()
+        self.execution_guard.record_action()
+
+    def _can_create_executor(
+        self,
+        position_action: str,
+        signal: int = 0,
+        bar_index: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """检查是否可以创建执行器
+
+        支持的 action: ENTER_*, ADD_*, REVERSE_TO_*
+        """
+        valid_actions = ("ENTER_LONG", "ENTER_SHORT", "ADD_LONG", "ADD_SHORT", "REVERSE_TO_LONG", "REVERSE_TO_SHORT")
+        if position_action not in valid_actions:
+            return False, f"not an actionable type: {position_action}"
+
+        guard_passed, guard_reason = self.execution_guard.can_execute(position_action)
+        if not guard_passed:
+            return False, guard_reason or "cooldown active"
+
+        action_key = f"{self.config.id}:{self.config.trading_pair}:{position_action}:{bar_index}:{signal}"
+        if action_key == self._last_created_action_key:
+            return False, "duplicate action key"
+
+        # REVERSE 和 ADD 动作在同一 bar 上应该允许创建（先停后开 / 加仓逻辑），不检查 duplicate bar index
+        if position_action not in ("REVERSE_TO_LONG", "REVERSE_TO_SHORT", "ADD_LONG", "ADD_SHORT"):
+            if (
+                self._last_created_bar_index is not None
+                and bar_index is not None
+                and bar_index == self._last_created_bar_index
+            ):
+                return False, "duplicate bar index"
+
+        return True, action_key
 
     def get_candles_config(self) -> List:
         """Return candle configuration for this controller."""
